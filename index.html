@@ -2160,7 +2160,7 @@
     attachInkCanvasEvents(el.rightInk, 1);
 
     // =========================================================
-    // DOBLEZ DIAGONAL Y RECTO 2D ANCLADO AL LOMO CENTRAL
+    // MOTOR 3D DE DOBLEZ DE HOJA ESTILO APPLE BOOKS (ARCO + PERSPECTIVA + ASPECTO PDF)
     // =========================================================
     const curl = {
       active: false,
@@ -2169,12 +2169,17 @@
       direction: 'next',
       pageW: 0,
       pageH: 0,
+      bookLeft: 0,
+      bookTop: 0,
+      bookW: 0,
+      spineX: 0,
       ox: 0,
       oy: 0,
-      mode: 'corner',
-      grabCorner: { x: 0, y: 0 },
-      dragStart: { x: 0, y: 0 },
-      pointer: { x: 0, y: 0 },
+      p: 0,            // Progreso normalizado [0 = plana en origen, 1 = plana en destino]
+      tilt: 0,         // Inclinación vertical según altura donde se agarra [-1 .. 1]
+      dragStartX: 0,
+      dragStartY: 0,
+      grabRelY: 0.5,
       currentSnap: null,
       backSnap: null,
       underSnap: null
@@ -2213,43 +2218,8 @@
       return off;
     }
 
-    function clipPolygonByLine(poly, mx, my, nx, ny, keepNegative) {
-      const out = [];
-      const n = poly.length;
-      if (n === 0) return out;
-      const dist = (pt) => (pt.x - mx) * nx + (pt.y - my) * ny;
-      const inside = (d) => keepNegative ? d <= 0.0001 : d >= -0.0001;
-      for (let i = 0; i < n; i++) {
-        const a = poly[i];
-        const b = poly[(i + 1) % n];
-        const da = dist(a);
-        const db = dist(b);
-        const inA = inside(da);
-        const inB = inside(db);
-        if (inA && inB) out.push(b);
-        else if (inA && !inB) {
-          const t = da / (da - db);
-          out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-        } else if (!inA && inB) {
-          const t = da / (da - db);
-          out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-          out.push(b);
-        }
-      }
-      return out;
-    }
-
-    function reflectPoint(pt, mx, my, nx, ny) {
-      const d = (pt.x - mx) * nx + (pt.y - my) * ny;
-      return { x: pt.x - 2 * d * nx, y: pt.y - 2 * d * ny };
-    }
-
-    function drawPolygonPath(ctx, poly) {
-      if (poly.length < 3) return;
-      ctx.beginPath();
-      ctx.moveTo(poly[0].x, poly[0].y);
-      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
-      ctx.closePath();
+    function clamp01(v) {
+      return v < 0 ? 0 : (v > 1 ? 1 : v);
     }
 
     function drawDiagonalCurlFrame() {
@@ -2272,157 +2242,244 @@
       const h = curl.pageH;
       const ox = curl.ox;
       const oy = curl.oy;
+      const spineX = curl.spineX;
+      const isNext = curl.direction === 'next';
+      const dirSign = isNext ? 1 : -1;
+      const p = clamp01(curl.p);
+      const lift = Math.sin(p * Math.PI); // 0 en extremos planos, 1 a mitad del giro
 
-      // 1) Página real siguiente/anterior debajo desde el primer píxel
+      // 1) Página real de destino debajo de la hoja que se levanta
       if (curl.underSnap) {
         ctx.drawImage(curl.underSnap, ox, oy, w, h);
       }
 
-      // 2) Sombra del lomo central DEBAJO de la hoja que se está doblando
-      if (state.spreadMode) {
-        const { offsetX, offsetY, bookW, bookH } = getPageMetrics();
-        const spineCenter = offsetX + bookW * 0.5;
-        const spineHalfW = 14;
-        const spineGrad = ctx.createLinearGradient(spineCenter - spineHalfW, 0, spineCenter + spineHalfW, 0);
-        const spineColor = state.theme === 'dark'
-          ? 'rgba(0, 0, 0, 0.55)'
-          : state.theme === 'sepia'
-            ? 'rgba(59, 47, 33, 0.22)'
-            : 'rgba(0, 0, 0, 0.16)';
-        spineGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-        spineGrad.addColorStop(0.48, spineColor);
-        spineGrad.addColorStop(0.52, 'rgba(0, 0, 0, 0.04)');
-        spineGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-
+      // 2) Sombra de profundidad del libro sobre el lado de origen según la hoja se levanta
+      if (lift > 0.004) {
+        const underShadowGrad = isNext
+          ? ctx.createLinearGradient(spineX, 0, spineX + w, 0)
+          : ctx.createLinearGradient(spineX, 0, spineX - w, 0);
+        const underDark = state.theme === 'dark' ? 0.42 : (state.theme === 'sepia' ? 0.24 : 0.2);
+        underShadowGrad.addColorStop(0, `rgba(0, 0, 0, ${underDark * lift * 0.9})`);
+        underShadowGrad.addColorStop(Math.min(0.95, 0.12 + (1 - p) * 0.55), `rgba(0, 0, 0, ${underDark * lift * 0.22})`);
+        underShadowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.save();
-        ctx.fillStyle = spineGrad;
-        ctx.fillRect(spineCenter - spineHalfW, offsetY, spineHalfW * 2, bookH);
-        ctx.restore();
-      }
-
-      // 3) Doblez diagonal 2D de doble cara con sombreado suave (por encima del lomo)
-      const g = curl.grabCorner;
-      let px = curl.pointer.x;
-      let py = curl.pointer.y;
-
-      // Anclaje doble exacto al lomo central (mismo sistema de coordenadas que ox/oy)
-      const spineX = curl.direction === 'next' ? ox : ox + w;
-      const clampToAnchor = (ax, ay, radius) => {
-        const vx = px - ax;
-        const vy = py - ay;
-        const d = Math.hypot(vx, vy);
-        if (d > radius && d > 0) {
-          px = ax + (vx / d) * radius;
-          py = ay + (vy / d) * radius;
-        }
-      };
-      clampToAnchor(spineX, oy, Math.hypot(g.x - spineX, g.y - oy));
-      clampToAnchor(spineX, oy + h, Math.hypot(g.x - spineX, g.y - (oy + h)));
-
-      const dx = px - g.x;
-      const dy = py - g.y;
-      const dist = Math.hypot(dx, dy);
-
-      if (dist < 1) {
-        if (curl.currentSnap) ctx.drawImage(curl.currentSnap, ox, oy, w, h);
-        return;
-      }
-
-      // Intensidad suave del efecto revista (entra y sale sin saltos)
-      const progress = Math.min(1, dist / (w * 1.45));
-      const fade = Math.sin(progress * Math.PI);
-
-      // Punto medio y normal del eje de doblez (mediatriz)
-      const mx = (g.x + px) * 0.5;
-      const my = (g.y + py) * 0.5;
-      const nx = dx / dist;
-      const ny = dy / dist;
-
-      const poly = [
-        { x: ox, y: oy },
-        { x: ox + w, y: oy },
-        { x: ox + w, y: oy + h },
-        { x: ox, y: oy + h }
-      ];
-
-      const keepPoly = clipPolygonByLine(poly, mx, my, nx, ny, false);
-      const foldPoly = clipPolygonByLine(poly, mx, my, nx, ny, true);
-      const flapPoly = foldPoly.map(pt => reflectPoint(pt, mx, my, nx, ny));
-
-      // Dibujar parte plana de la hoja actual
-      if (keepPoly.length >= 3 && curl.currentSnap) {
-        ctx.save();
-        drawPolygonPath(ctx, keepPoly);
-        ctx.clip();
-        ctx.drawImage(curl.currentSnap, ox, oy, w, h);
-        ctx.restore();
-      }
-
-      // Sombra proyectada sutil sobre la página fija de abajo
-      if (fade > 0.01) {
-        const dropGrad = ctx.createLinearGradient(mx, my, mx + nx * 48, my + ny * 48);
-        dropGrad.addColorStop(0, `rgba(0, 0, 0, ${0.14 * fade})`);
-        dropGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.save();
-        ctx.fillStyle = dropGrad;
+        ctx.fillStyle = underShadowGrad;
         ctx.fillRect(ox, oy, w, h);
         ctx.restore();
       }
 
-      // Dibujar solapa trasera doblada (sin inversión espejo)
-      if (flapPoly.length >= 3) {
+      // 3) Sombra del lomo central alineada exactamente con la unión real del PDF
+      if (state.spreadMode) {
+        const spineHalfW = Math.max(10, Math.min(20, w * 0.032));
+        const spineGrad = ctx.createLinearGradient(spineX - spineHalfW, 0, spineX + spineHalfW, 0);
+        const spineCol = state.theme === 'dark'
+          ? 'rgba(0, 0, 0, 0.52)'
+          : state.theme === 'sepia'
+            ? 'rgba(59, 47, 33, 0.20)'
+            : 'rgba(0, 0, 0, 0.15)';
+        spineGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        spineGrad.addColorStop(0.46, spineCol);
+        spineGrad.addColorStop(0.54, 'rgba(0, 0, 0, 0.04)');
+        spineGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.save();
-        ctx.shadowColor = `rgba(0, 0, 0, ${0.16 * fade})`;
-        ctx.shadowBlur = 18 * fade;
-        drawPolygonPath(ctx, flapPoly);
-        ctx.fillStyle = getThemeColors().bg;
-        ctx.fill();
-        ctx.restore();
-
-        ctx.save();
-        drawPolygonPath(ctx, flapPoly);
-        ctx.clip();
-
-        const tx = 2 * (mx * nx + my * ny);
-        ctx.transform(
-          1 - 2 * nx * nx, -2 * nx * ny,
-          -2 * nx * ny, 1 - 2 * ny * ny,
-          tx * nx, tx * ny
-        );
-
-        if (curl.backSnap) {
-          ctx.save();
-          ctx.translate(ox + w, oy);
-          ctx.scale(-1, 1);
-          ctx.drawImage(curl.backSnap, 0, 0, w, h);
-          ctx.restore();
-        }
-        ctx.restore();
-
-        // Reflejo especular cilíndrico de revista (simula la curvatura del papel)
-        if (fade > 0.01) {
-          ctx.save();
-          drawPolygonPath(ctx, flapPoly);
-          ctx.clip();
-          const specGrad = ctx.createLinearGradient(mx, my, mx - nx * 130, my - ny * 130);
-          specGrad.addColorStop(0, `rgba(255, 255, 255, ${0.42 * fade})`);
-          specGrad.addColorStop(0.18, `rgba(0, 0, 0, ${0.12 * fade})`);
-          specGrad.addColorStop(0.45, `rgba(255, 255, 255, ${0.26 * fade})`);
-          specGrad.addColorStop(0.8, `rgba(255, 255, 255, ${0.06 * fade})`);
-          specGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.fillStyle = specGrad;
-          ctx.fillRect(ox - w, oy - h, w * 3, h * 3);
-          ctx.restore();
-        }
-
-        // Borde sutil del papel doblado
-        ctx.save();
-        drawPolygonPath(ctx, flapPoly);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
+        ctx.fillStyle = spineGrad;
+        ctx.fillRect(spineX - spineHalfW, oy, spineHalfW * 2, h);
         ctx.restore();
       }
+
+      // Si está completamente plana en origen o destino, dibujar hoja exacta sin deformación
+      if (p <= 0.002) {
+        if (curl.currentSnap) ctx.drawImage(curl.currentSnap, ox, oy, w, h);
+        return;
+      }
+      if (p >= 0.998) {
+        const destX = state.spreadMode ? (isNext ? spineX - w : spineX) : ox;
+        if (curl.backSnap) ctx.drawImage(curl.backSnap, destX, oy, w, h);
+        return;
+      }
+
+      // 4) Geometría 3D por integración de longitud de arco (el papel NO se estira ni encoge)
+      const N = 36;
+      const ds = w / N;
+      // Escala de perspectiva proporcional al ancho real del PDF
+      const focal = Math.max(520, w * 2.55);
+      const centerY = oy + h * 0.5;
+      const archBias = 0.62 * lift; // Flexión natural del papel hacia el espectador
+
+      // Posiciones (x, z, theta) de las N+1 costillas verticales desde el lomo (i=0) hasta la orilla (i=N)
+      const xs = new Float32Array(N + 1);
+      const zs = new Float32Array(N + 1);
+      const thetas = new Float32Array(N + 1);
+      const scales = new Float32Array(N + 1);
+
+      let cx = 0;
+      let cz = 0;
+      xs[0] = 0;
+      zs[0] = 0;
+      scales[0] = 1;
+
+      const baseTheta = p * Math.PI;
+      // El borde exterior se adelanta ligeramente respecto al lomo formando la curva clásica de Apple Books
+      for (let i = 0; i <= N; i++) {
+        const u = i / N;
+        const stiffness = 1 - Math.pow(1 - u, 1.8);
+        const wave = Math.sin(u * Math.PI * 0.92);
+        let theta = baseTheta + archBias * (stiffness * 0.42 - wave * 0.24) * (p < 0.5 ? 1 : -1);
+        // En el lomo mantenemos la unión suave para que nunca se separe ni haga quiebre duro
+        const spineAnchor = Math.pow(u, 0.35);
+        theta = baseTheta * (0.45 + 0.55 * spineAnchor) + (theta - baseTheta) * u;
+        if (theta < 0) theta = 0;
+        if (theta > Math.PI) theta = Math.PI;
+        thetas[i] = theta;
+
+        if (i < N) {
+          cx += Math.cos(theta) * ds;
+          cz += Math.sin(theta) * ds;
+          xs[i + 1] = cx;
+          zs[i + 1] = cz;
+          const safeZ = Math.min(focal * 0.42, cz * 0.48);
+          scales[i + 1] = focal / (focal - safeZ);
+        }
+      }
+
+      // Sombra proyectada sobre la página opuesta cuando el arco cruza el lomo
+      const castReach = Math.max(0, -xs[N] * 0.92);
+      if (state.spreadMode && castReach > 2 && lift > 0.01) {
+        const castX0 = spineX;
+        const castX1 = spineX - dirSign * Math.min(w, castReach + w * 0.26);
+        const castGrad = ctx.createLinearGradient(castX0, 0, castX1, 0);
+        const castAlpha = (state.theme === 'dark' ? 0.45 : 0.22) * lift;
+        castGrad.addColorStop(0, `rgba(0, 0, 0, ${castAlpha})`);
+        castGrad.addColorStop(0.55, `rgba(0, 0, 0, ${castAlpha * 0.28})`);
+        castGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.save();
+        ctx.fillStyle = castGrad;
+        const rx = Math.min(castX0, castX1);
+        ctx.fillRect(rx, oy, Math.abs(castX1 - castX0), h);
+        ctx.restore();
+      }
+
+      const paperBg = getThemeColors().bg;
+      const curSnap = curl.currentSnap;
+      const backSnap = curl.backSnap;
+      const lightX = isNext ? -0.45 : 0.45;
+      const lightZ = 0.89;
+
+      // Función para dibujar una tira 3D con recorte trapezoidal y sombreado de iluminación curva
+      function drawStrip(i) {
+        const u0 = i / N;
+        const u1 = (i + 1) / N;
+        const sx0 = spineX + dirSign * xs[i] * scales[i];
+        const sx1 = spineX + dirSign * xs[i + 1] * scales[i + 1];
+
+        const minX = Math.min(sx0, sx1);
+        const maxX = Math.max(sx0, sx1);
+        const stripW = maxX - minX;
+        if (stripW < 0.08) return;
+
+        // Altura con perspectiva + leve flare diagonal según dónde se agarró la hoja
+        const h0 = h * scales[i];
+        const h1 = h * scales[i + 1];
+        const tiltShift0 = curl.tilt * (zs[i] / Math.max(1, w)) * h * 0.035;
+        const tiltShift1 = curl.tilt * (zs[i + 1] / Math.max(1, w)) * h * 0.035;
+
+        const top0 = centerY - h0 * 0.5 + tiltShift0;
+        const bot0 = centerY + h0 * 0.5 + tiltShift0;
+        const top1 = centerY - h1 * 0.5 + tiltShift1;
+        const bot1 = centerY + h1 * 0.5 + tiltShift1;
+
+        const midTheta = (thetas[i] + thetas[i + 1]) * 0.5;
+        const cosT = Math.cos(midTheta);
+        const sinT = Math.sin(midTheta);
+        const isFront = cosT >= 0;
+
+        // Iluminación difusa + brillo especular suave de papel satinado
+        const nx = dirSign * (-sinT);
+        const nz = Math.abs(cosT);
+        const dot = Math.max(0, nx * lightX + nz * lightZ);
+        const shadeAlpha = Math.max(0, (1 - dot) * 0.34 * lift);
+        const specPeak = Math.pow(Math.max(0, Math.sin(midTheta)), 3) * Math.pow(Math.max(0, sinT), 1.4);
+        const specAlpha = specPeak * 0.24 * lift;
+
+        // Clip al trapecio exacto de esta tira (con 0.55px de solape para evitar líneas entre tiras)
+        ctx.save();
+        ctx.beginPath();
+        const pad = 0.55;
+        if (sx1 >= sx0) {
+          ctx.moveTo(sx0 - pad, top0);
+          ctx.lineTo(sx1 + pad, top1);
+          ctx.lineTo(sx1 + pad, bot1);
+          ctx.lineTo(sx0 - pad, bot0);
+        } else {
+          ctx.moveTo(sx1 - pad, top1);
+          ctx.lineTo(sx0 + pad, top0);
+          ctx.lineTo(sx0 + pad, bot0);
+          ctx.lineTo(sx1 - pad, bot1);
+        }
+        ctx.closePath();
+        ctx.clip();
+
+        const avgTop = Math.min(top0, top1);
+        const avgH = Math.max(bot0, bot1) - avgTop;
+
+        // Color base de papel
+        ctx.fillStyle = paperBg;
+        ctx.fillRect(minX - pad, avgTop - 1, stripW + pad * 2, avgH + 2);
+
+        if (isFront && curSnap) {
+          const sw = curSnap.width / N;
+          const srcX = isNext ? u0 * curSnap.width : (1 - u1) * curSnap.width;
+          ctx.drawImage(
+            curSnap,
+            Math.max(0, srcX), 0, Math.max(1, sw), curSnap.height,
+            minX - pad, (top0 + top1) * 0.5, stripW + pad * 2, (h0 + h1) * 0.5
+          );
+        } else if (!isFront && backSnap) {
+          // Reverso real SIN inversión espejo
+          const sw = backSnap.width / N;
+          const srcX = isNext ? (1 - u1) * backSnap.width : u0 * backSnap.width;
+          ctx.drawImage(
+            backSnap,
+            Math.max(0, srcX), 0, Math.max(1, sw), backSnap.height,
+            minX - pad, (top0 + top1) * 0.5, stripW + pad * 2, (h0 + h1) * 0.5
+          );
+        }
+
+        // Sombra cilíndrica suave
+        if (shadeAlpha > 0.004) {
+          ctx.fillStyle = `rgba(0, 0, 0, ${shadeAlpha})`;
+          ctx.fillRect(minX - pad, avgTop - 1, stripW + pad * 2, avgH + 2);
+        }
+
+        // Brillo especular suave sobre la cresta curva
+        if (specAlpha > 0.004) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${specAlpha})`;
+          ctx.fillRect(minX - pad, avgTop - 1, stripW + pad * 2, avgH + 2);
+        }
+
+        ctx.restore();
+      }
+
+      // Pintar primero las tiras más lejanas (z menor) y luego las más cercanas al espectador (painter's algorithm)
+      const order = [];
+      for (let i = 0; i < N; i++) order.push(i);
+      order.sort((a, b) => (zs[a] + zs[a + 1]) - (zs[b] + zs[b + 1]));
+      for (let k = 0; k < N; k++) drawStrip(order[k]);
+
+      // 5) Borde sutil iluminado en la orilla exterior del papel (sensación de grosor real)
+      const tipX = spineX + dirSign * xs[N] * scales[N];
+      const tipH = h * scales[N];
+      const tipShift = curl.tilt * (zs[N] / Math.max(1, w)) * h * 0.035;
+      ctx.save();
+      ctx.strokeStyle = state.theme === 'dark'
+        ? `rgba(255, 255, 255, ${0.22 * lift})`
+        : `rgba(255, 255, 255, ${0.55 * lift})`;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(tipX, centerY - tipH * 0.5 + tipShift);
+      ctx.lineTo(tipX, centerY + tipH * 0.5 + tipShift);
+      ctx.stroke();
+      ctx.restore();
     }
 
     async function startDiagonalCurl(direction, startX, startY) {
@@ -2436,11 +2493,20 @@
 
       curl.starting = true;
       try {
-        const { pageW, pageH, offsetX, offsetY } = getPageMetrics();
-        const [leftNum, rightNum] = getVisiblePages();
-        const ox = state.spreadMode && direction === 'next' ? offsetX + pageW : offsetX;
-        const oy = offsetY;
+        // Tomar exactamente el rectángulo real del PDF ya ajustado a su aspect ratio
+        const live = getLiveBookRect();
+        const metrics = getPageMetrics();
+        const pageW = live.pageW > 20 ? live.pageW : metrics.pageW;
+        const pageH = live.pageH > 20 ? live.pageH : metrics.pageH;
+        const bookLeft = live.pageW > 20 ? live.offsetX : metrics.offsetX;
+        const bookTop = live.pageW > 20 ? live.offsetY : metrics.offsetY;
+        const bookW = state.spreadMode ? pageW * 2 : pageW;
 
+        const spineX = state.spreadMode ? bookLeft + pageW : bookLeft;
+        const ox = state.spreadMode && direction === 'next' ? spineX : bookLeft;
+        const oy = bookTop;
+
+        const [leftNum, rightNum] = getVisiblePages();
         let curPageNum;
         let backPageNum;
         let underPageNum;
@@ -2456,22 +2522,13 @@
           }
         } else {
           curPageNum = state.currentPage;
-          backPageNum = curPageNum;
+          backPageNum = targetPage;
           underPageNum = targetPage;
         }
 
-        const relY = (startY - oy) / pageH;
-        let mode = 'center';
-        let cornerY = startY;
-        if (relY < 0.34) {
-          mode = 'corner';
-          cornerY = oy;
-        } else if (relY > 0.66) {
-          mode = 'corner';
-          cornerY = oy + pageH;
-        }
-
-        const cornerX = direction === 'next' ? ox + pageW : ox;
+        const relY = clamp01((startY - oy) / Math.max(1, pageH));
+        // [-1 arriba, 0 centro, +1 abajo] para el leve arqueo diagonal tipo Apple Books
+        const tilt = (relY - 0.5) * 2;
 
         const [curSnap, backSnap, underSnap] = await Promise.all([
           bakePageCanvas(curPageNum, pageW, pageH),
@@ -2480,14 +2537,20 @@
         ]);
 
         curl.direction = direction;
-        curl.mode = mode;
         curl.pageW = pageW;
         curl.pageH = pageH;
+        curl.bookLeft = bookLeft;
+        curl.bookTop = bookTop;
+        curl.bookW = bookW;
+        curl.spineX = spineX;
         curl.ox = ox;
         curl.oy = oy;
-        curl.grabCorner = { x: cornerX, y: cornerY };
-        curl.dragStart = { x: startX, y: startY };
-        curl.pointer = { x: cornerX, y: cornerY };
+        curl.p = 0;
+        curl.tilt = tilt;
+        curl.dragStartX = startX;
+        curl.dragStartY = startY;
+        curl.grabRelY = relY;
+
         releaseCurlSnapshots();
         curl.currentSnap = curSnap;
         curl.backSnap = backSnap;
@@ -2508,25 +2571,18 @@
       if (!curl.active) return;
       curl.active = false;
       curl.animating = true;
-      const startP = { ...curl.pointer };
-      const spineX = curl.direction === 'next' ? curl.ox : curl.ox + curl.pageW;
-      const targetP = commit
-        ? {
-            x: curl.direction === 'next' ? spineX - curl.pageW * 0.92 : spineX + curl.pageW * 0.92,
-            y: curl.grabCorner.y
-          }
-        : { ...curl.grabCorner };
 
-      const duration = 260;
+      const startP = clamp01(curl.p);
+      const targetP = commit ? 1 : 0;
+      const distance = Math.abs(targetP - startP);
+      // Duración proporcional al recorrido restante (más natural para toques rápidos o arrastres parciales)
+      const duration = Math.max(190, Math.min(420, 170 + distance * 250));
       const t0 = performance.now();
 
       async function step(now) {
         const ratio = Math.min(1, (now - t0) / duration);
         const ease = 1 - Math.pow(1 - ratio, 3);
-        curl.pointer = {
-          x: startP.x + (targetP.x - startP.x) * ease,
-          y: startP.y + (targetP.y - startP.y) * ease
-        };
+        curl.p = startP + (targetP - startP) * ease;
         drawDiagonalCurlFrame();
 
         if (ratio < 1) {
@@ -2562,11 +2618,17 @@
         showToast('Restablece el zoom para pasar de página');
         return;
       }
-      const { offsetX, offsetY, bookW, pageH } = getPageMetrics();
+      const live = getLiveBookRect();
+      const metrics = getPageMetrics();
+      const ox = live.pageW > 20 ? live.offsetX : metrics.offsetX;
+      const oy = live.pageW > 20 ? live.offsetY : metrics.offsetY;
+      const bw = live.pageW > 20 ? (state.spreadMode ? live.pageW * 2 : live.pageW) : metrics.bookW;
+      const ph = live.pageH > 20 ? live.pageH : metrics.pageH;
+
       const ok = await startDiagonalCurl(
         direction,
-        direction === 'next' ? offsetX + bookW - 24 : offsetX + 24,
-        offsetY + pageH * 0.86
+        direction === 'next' ? ox + bw - 24 : ox + 24,
+        oy + ph * 0.72
       );
       if (ok) finishCurl(true);
     }
@@ -2639,16 +2701,14 @@
         }
       }
       if (stagePointer === activeP && activeP.curlStarted && curl.active) {
-        const moveX = e.clientX - curl.dragStart.x;
-        const moveY = e.clientY - curl.dragStart.y;
-        const nextX = curl.direction === 'next'
-          ? Math.min(curl.grabCorner.x, curl.grabCorner.x + moveX)
-          : Math.max(curl.grabCorner.x, curl.grabCorner.x + moveX);
-        const yFactor = curl.mode === 'center' ? 0.25 : 1;
-        curl.pointer = {
-          x: nextX,
-          y: curl.grabCorner.y + moveY * yFactor
-        };
+        const moveX = e.clientX - curl.dragStartX;
+        const moveY = e.clientY - curl.dragStartY;
+        const travel = Math.max(120, curl.pageW * (state.spreadMode ? 0.96 : 0.82));
+        const rawP = curl.direction === 'next' ? (-moveX / travel) : (moveX / travel);
+        curl.p = clamp01(rawP);
+        // Sutil inclinación dinámica al mover el dedo verticalmente
+        const dynTilt = (moveY / Math.max(120, curl.pageH)) * 1.1;
+        curl.tilt = Math.max(-1.2, Math.min(1.2, ((curl.grabRelY - 0.5) * 2) + dynTilt));
         drawDiagonalCurlFrame();
       }
     });
@@ -2669,8 +2729,7 @@
       stagePointer = null;
 
       if (p.curlStarted && curl.active) {
-        const dist = Math.hypot(curl.grabCorner.x - curl.pointer.x, curl.grabCorner.y - curl.pointer.y);
-        finishCurl(dist > curl.pageW * 0.22);
+        finishCurl(curl.p > 0.24);
         return;
       }
 
