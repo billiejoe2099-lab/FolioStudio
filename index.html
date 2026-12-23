@@ -262,6 +262,12 @@
       border-radius: 4px;
     }
 
+    #flipbookHost { position: absolute; inset: 0; width: 100%; height: 100%; display: none; z-index: 20; touch-action: none; --grabfold-paper: var(--bg-page); --grabfold-lift: #ffffff; }
+    #flipbookHost .flip-page-content { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--bg-page); }
+    #flipbookHost .flip-page-content canvas { display: block; width: 100%; height: 100%; }
+    #bookFrame.flipbook-active .page-slot { visibility: hidden; }
+    #bookFrame.flipbook-active #spineDivider { display: none !important; }
+    #bookFrame.flipbook-active #flipbookHost { display: block; }
     .page-slot {
       position: relative;
       flex: 1 1 50%;
@@ -528,6 +534,7 @@
           <canvas id="rightInkCanvas" class="ink-canvas mode-read"></canvas>
           <span id="rightPageNum" class="page-number-badge right-4">2</span>
         </div>
+        <div id="flipbookHost" aria-label="Libro"></div>
       </div>
     </div>
   </main>
@@ -703,7 +710,8 @@
 
   <div id="toast" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[80] opacity-0 transition-opacity duration-200 px-3.5 py-1.5 rounded-full bg-black/80 text-white text-xs font-medium shadow-lg"></div>
 
-  <script>
+  <script type="module">
+    import { Grabfold } from 'https://esm.sh/grabfold';
     // =========================================================
     // ALMACENAMIENTO PERSISTENTE (IndexedDB) + CONFIG NUBE
     // =========================================================
@@ -1285,6 +1293,10 @@
       panY: 0
     };
 
+    let flipBook = null;
+    let flipBuildSeq = 0;
+    let flipPageCache = new Map();
+
     const el = {
       body: document.body,
       themeColorMeta: document.getElementById('themeColorMeta'),
@@ -1336,7 +1348,8 @@
       libraryThemeDropdown: document.getElementById('libraryThemeDropdown'),
       renameModal: document.getElementById('renameModal'),
       renameInput: document.getElementById('renameInput'),
-      toast: document.getElementById('toast')
+      toast: document.getElementById('toast'),
+      flipbookHost: document.getElementById('flipbookHost')
     };
 
     function escapeHtml(str) {
@@ -1574,6 +1587,122 @@
       }
     }
 
+    function pageNumberForFlipRef(ref) {
+      if (!state.spreadMode) return ref.kind === 'front' ? ref.sheet + 1 : null;
+      if (ref.kind === 'cover') return ref.face === 'inside' && ref.side === 'front' ? 1 : null;
+      if (ref.kind === 'front') return ref.sheet * 2 + 2;
+      if (ref.kind === 'back') return ref.sheet * 2 + 3;
+      return null;
+    }
+
+    function getFlipPageSnapshot(pageNum) {
+      if (!pageNum || pageNum > state.totalPages) return Promise.resolve(null);
+      if (flipPageCache.has(pageNum)) return flipPageCache.get(pageNum);
+      const pending = (async () => {
+        const { pageW, pageH } = getPageMetrics();
+        const dpr = Math.min(4, Math.min(2, window.devicePixelRatio || 1) * Math.max(1, state.zoom));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.floor(pageW * dpr));
+        canvas.height = Math.max(1, Math.floor(pageH * dpr));
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        await renderPageBase(ctx, pageNum, pageW, pageH);
+        for (const stroke of (state.strokesByPage[pageNum] || [])) drawStroke(ctx, stroke, pageW, pageH);
+        return { canvas, pageW, pageH };
+      })();
+      flipPageCache.set(pageNum, pending);
+      pending.catch(() => { if (flipPageCache.get(pageNum) === pending) flipPageCache.delete(pageNum); });
+      return pending;
+    }
+
+    function renderFlipPage(slot, ref) {
+      slot.classList.add('flip-page-content');
+      const pageNum = pageNumberForFlipRef(ref);
+      if (!pageNum || pageNum > state.totalPages) return;
+      const canvas = document.createElement('canvas');
+      slot.appendChild(canvas);
+      getFlipPageSnapshot(pageNum).then(snapshot => {
+        if (!snapshot || !slot.isConnected) return;
+        canvas.width = snapshot.canvas.width;
+        canvas.height = snapshot.canvas.height;
+        canvas.getContext('2d').drawImage(snapshot.canvas, 0, 0);
+        const badge = document.createElement('span');
+        badge.textContent = String(pageNum);
+        badge.style.cssText = 'position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font:500 11px Inter,sans-serif;color:var(--text-muted);opacity:.72;pointer-events:none';
+        slot.appendChild(badge);
+      }).catch(err => console.error('Error preparando página para el giro:', err));
+    }
+
+    async function rebuildFlipBook() {
+      if (state.view !== 'reader' || state.interactionMode === 'draw') return;
+      const seq = ++flipBuildSeq;
+      const host = el.flipbookHost;
+      flipPageCache = new Map();
+      const first = Math.max(1, state.currentPage - 2);
+      const last = Math.min(state.totalPages, state.currentPage + 3);
+      try {
+        await Promise.all(Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => getFlipPageSnapshot(first + i)));
+      } catch (err) {
+        console.error('Error preparando las páginas del libro:', err);
+        showToast('No se pudieron preparar las páginas');
+        return;
+      }
+      if (seq !== flipBuildSeq || state.view !== 'reader' || state.interactionMode === 'draw') return;
+
+      if (flipBook) flipBook.destroy();
+      host.innerHTML = '';
+      const spread = state.spreadMode;
+      el.bookFrame.classList.add('flipbook-active');
+      const sheets = spread ? Math.max(1, Math.ceil(Math.max(0, state.totalPages - 1) / 2)) : Math.max(1, state.totalPages);
+      if (!host.dataset.turnGuard) {
+        host.dataset.turnGuard = '1';
+        host.addEventListener('pointerdown', event => {
+          const rect = host.getBoundingClientRect();
+          const onForwardPage = event.clientX >= rect.left + rect.width / 2;
+          const atFirst = state.currentPage <= 1;
+          const atLast = state.currentPage + (state.spreadMode ? 1 : 0) >= state.totalPages;
+          if ((onForwardPage && atLast) || (!onForwardPage && atFirst)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+        }, true);
+      }
+      flipBook = new Grabfold(host, {
+        sheets,
+        layout: spread ? 'spread' : 'single',
+        pageRatio: state.pdfAspect || 0.72,
+        fit: 'contain',
+        covers: spread ? 'inside' : 'none',
+        peek: false,
+        grabBlock: false,
+        shadow: 0.45,
+        gutter: 0.24,
+        render: renderFlipPage,
+        label: state.bookTitle
+      });
+      flipBook.on('turn', event => {
+        if (spread) state.currentPage = Math.max(1, Math.min(state.totalPages, (event.to + 1) * 2 + 1));
+        else state.currentPage = Math.max(1, Math.min(state.totalPages, event.to + 1));
+        el.pageSlider.value = state.currentPage;
+        el.pageIndicator.textContent = `${state.currentPage} / ${state.totalPages}`;
+        el.bookTitle.textContent = state.bookTitle;
+        const entry = state.library.find(b => b.id === state.bookId);
+        if (entry) entry.currentPage = state.currentPage;
+        updateBookmarkIcon();
+        scheduleSave();
+      });
+      const position = spread ? Math.floor((state.currentPage - 1) / 2) - 1 : state.currentPage - 1;
+      flipBook.jumpTo(position);
+    }
+
+    function destroyFlipBook() {
+      flipBuildSeq++;
+      if (flipBook) flipBook.destroy();
+      flipBook = null;
+      flipPageCache.clear();
+      el.flipbookHost.innerHTML = '';
+      el.bookFrame.classList.remove('flipbook-active');
+    }
     async function renderSpread() {
       const seq = ++state.renderSeq;
       const { pageW, pageH, bookW, bookH } = getPageMetrics();
@@ -1628,6 +1757,7 @@
       if (entry) entry.currentPage = state.currentPage;
       updateBookmarkIcon();
       applyZoomTransform();
+      if (state.view === 'reader' && state.interactionMode !== 'draw') rebuildFlipBook();
     }
 
     function storageKey() {
@@ -1773,6 +1903,7 @@
     }
 
     function openLibraryView() {
+      destroyFlipBook();
       resetStuckInteractions();
       state.view = 'library';
       setChromeVisible(false);
@@ -2225,7 +2356,7 @@
     function drawDiagonalCurlFrame() {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(4, Math.min(2, window.devicePixelRatio || 1) * Math.max(1, state.zoom));
       const canvas = el.curlCanvas;
       const bw = Math.floor(vw * dpr);
       const bh = Math.floor(vh * dpr);
@@ -2613,6 +2744,17 @@
     }
 
     async function autoTurnPage(direction) {
+      if (state.zoom > 1.01) {
+        showToast('Restablece el zoom para pasar de página');
+        return;
+      }
+      if (flipBook && state.view === 'reader' && state.interactionMode !== 'draw') {
+        if (direction === 'next' && state.currentPage + (state.spreadMode ? 1 : 0) >= state.totalPages) return;
+        if (direction === 'prev' && state.currentPage <= 1) return;
+        try { await (direction === 'next' ? flipBook.next() : flipBook.prev()); }
+        catch (err) { console.warn('No se pudo pasar la página:', err); }
+        return;
+      }
       if (curl.active || curl.starting || curl.animating) return;
       if (state.zoom > 1.01) {
         showToast('Restablece el zoom para pasar de página');
@@ -2688,6 +2830,10 @@
         return;
       }
 
+      if (flipBook && state.view === 'reader' && state.interactionMode !== 'draw') {
+        if (stagePointer && stagePointer.id === e.pointerId && Math.hypot(e.clientX - stagePointer.startX, e.clientY - stagePointer.startY) > 8) stagePointer.moved = true;
+        return;
+      }
       if (!stagePointer || stagePointer.id !== e.pointerId) return;
       const activeP = stagePointer;
       const dx = e.clientX - activeP.startX;
@@ -2836,7 +2982,7 @@
       if (!canvas) return;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(4, Math.min(2, window.devicePixelRatio || 1) * Math.max(1, state.zoom));
       const bw = Math.floor(vw * dpr);
       const bh = Math.floor(vh * dpr);
       if (canvas.width !== bw || canvas.height !== bh) {
@@ -3015,6 +3161,10 @@
       el.rightInk.classList.toggle('mode-read', !isDraw);
 
       if (isDraw) {
+        flipBuildSeq++;
+        if (flipBook) { flipBook.destroy(); flipBook = null; }
+        el.bookFrame.classList.remove('flipbook-active');
+        el.flipbookHost.style.display = 'none';
         setChromeVisible(false);
         el.drawToolbar.classList.remove('hidden');
         renderRecentColors();
@@ -3022,6 +3172,8 @@
         closeColorFan();
         el.sizePopover.classList.add('hidden');
         el.drawToolbar.classList.add('hidden');
+        el.flipbookHost.style.display = '';
+        renderSpread();
       }
     }
 
@@ -3446,3 +3598,12 @@
   </script>
 </body>
 </html>
+
+
+
+
+
+
+
+
+
