@@ -1,0 +1,2952 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>FolioStudio — Lector Apple Books</title>
+
+  <!-- PWA / iPad Home Screen -->
+  <meta name="theme-color" content="#000000" id="themeColorMeta" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FolioStudio" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" sizes="512x512" href="./icon-512.png" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Fuentes editoriales -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
+
+  <!-- Iconos Lucide -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- PDF.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+  <style>
+    :root {
+      --bg-app: #eceae4;
+      --bg-page: #fcfbf8;
+      --text-main: #1f1f1d;
+      --text-muted: #6e6c66;
+      --glass-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0.16));
+      --glass-border: rgba(255, 255, 255, 0.62);
+      --glass-highlight: inset 0 1px 0.5px rgba(255, 255, 255, 0.85), inset 0 -0.5px 0.5px rgba(255, 255, 255, 0.25);
+      --glass-shadow: 0 14px 36px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.06);
+      --spine-shadow: rgba(0, 0, 0, 0.02);
+      --accent: #007aff;
+    }
+
+    body[data-theme="sepia"] {
+      --bg-app: #e4d7bc;
+      --bg-page: #f6eedc;
+      --text-main: #3b2f21;
+      --text-muted: #7a6852;
+      --glass-bg: linear-gradient(145deg, rgba(255, 250, 238, 0.38), rgba(246, 238, 220, 0.18));
+      --glass-border: rgba(255, 252, 242, 0.68);
+      --glass-highlight: inset 0 1px 0.5px rgba(255, 252, 244, 0.82), inset 0 -0.5px 0.5px rgba(59, 47, 33, 0.08);
+      --spine-shadow: rgba(59, 47, 33, 0.028);
+    }
+
+    body[data-theme="dark"] {
+      --bg-app: #0c0c0e;
+      --bg-page: #18181b;
+      --text-main: #f2f2f0;
+      --text-muted: #9a9a9e;
+      --glass-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.11), rgba(24, 24, 28, 0.28));
+      --glass-border: rgba(255, 255, 255, 0.22);
+      --glass-highlight: inset 0 1px 0.5px rgba(255, 255, 255, 0.28), inset 0 -0.5px 0.5px rgba(0, 0, 0, 0.35);
+      --glass-shadow: 0 16px 40px rgba(0, 0, 0, 0.48), 0 3px 10px rgba(0, 0, 0, 0.26);
+      --spine-shadow: rgba(0, 0, 0, 0.28);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      background: var(--bg-app);
+      color: var(--text-main);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    /* Vista Biblioteca estilo Apple Books (adapta tema Auto/Claro/Sepia/Oscuro) */
+    #libraryView {
+      position: fixed;
+      inset: 0;
+      z-index: 65;
+      background: #000000;
+      color: #f5f5f7;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-y: contain;
+      touch-action: pan-y;
+      transition: background-color 0.28s ease, color 0.28s ease;
+    }
+
+    #libraryHeader {
+      padding-top: max(1.25rem, env(safe-area-inset-top));
+      padding-left: max(1.5rem, env(safe-area-inset-left));
+      padding-right: max(1.5rem, env(safe-area-inset-right));
+    }
+
+    @media (min-width: 640px) {
+      #libraryHeader {
+        padding-left: max(2.5rem, env(safe-area-inset-left));
+        padding-right: max(2.5rem, env(safe-area-inset-right));
+      }
+    }
+
+    body[data-theme="light"] #libraryView {
+      background: #f5f5f7;
+      color: #1d1d1f;
+    }
+
+    body[data-theme="sepia"] #libraryView {
+      background: #efe5cf;
+      color: #3b2f21;
+    }
+
+    body[data-theme="light"] #libraryHeader {
+      background: rgba(245, 245, 247, 0.78);
+      border-bottom-color: rgba(0, 0, 0, 0.08);
+    }
+
+    body[data-theme="sepia"] #libraryHeader {
+      background: rgba(239, 229, 207, 0.82);
+      border-bottom-color: rgba(59, 47, 33, 0.12);
+    }
+
+    body[data-theme="light"] #libraryView .library-title,
+    body[data-theme="sepia"] #libraryView .library-title {
+      color: inherit;
+    }
+
+    body[data-theme="light"] .book-meta-pct,
+    body[data-theme="sepia"] .book-meta-pct {
+      color: var(--text-muted);
+    }
+
+    body[data-theme="light"] .book-more-btn,
+    body[data-theme="sepia"] .book-more-btn {
+      color: var(--text-main);
+    }
+
+    body[data-theme="light"] .book-more-btn:hover,
+    body[data-theme="sepia"] .book-more-btn:hover {
+      background: rgba(0, 0, 0, 0.08);
+    }
+
+    .library-title {
+      font-family: 'Newsreader', Georgia, serif;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .liquid-glass-dark {
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.04));
+      backdrop-filter: blur(24px) saturate(118%);
+      -webkit-backdrop-filter: blur(24px) saturate(118%);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.32), inset 0 -0.5px 0.5px rgba(0, 0, 0, 0.2), 0 12px 30px rgba(0, 0, 0, 0.38);
+    }
+
+    .apple-book-cover {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      border-radius: 3px 6px 6px 3px;
+      overflow: hidden;
+      background: #141416;
+      box-shadow: 0 18px 36px rgba(0, 0, 0, 0.65), 0 4px 10px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    body[data-theme="light"] .apple-book-cover,
+    body[data-theme="sepia"] .apple-book-cover {
+      box-shadow: 0 14px 28px rgba(0, 0, 0, 0.18), 0 3px 8px rgba(0, 0, 0, 0.1), inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+    }
+
+    /* Pliegue realista del lomo de pasta dura estilo Apple Books */
+    .apple-book-cover::before {
+      content: '';
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 14%;
+      z-index: 2;
+      pointer-events: none;
+      background: linear-gradient(
+        to right,
+        rgba(0, 0, 0, 0.42) 0%,
+        rgba(255, 255, 255, 0.18) 18%,
+        rgba(0, 0, 0, 0.22) 34%,
+        rgba(255, 255, 255, 0.06) 58%,
+        rgba(0, 0, 0, 0) 100%
+      );
+    }
+
+    /* Brillo sutil superior e inferior */
+    .apple-book-cover::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      border-radius: inherit;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+    }
+
+    .book-menu-popover {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 8px);
+      z-index: 40;
+      min-width: 152px;
+      border-radius: 14px;
+      padding: 6px;
+    }
+
+    /* Escenario del libro 100vw x 100dvh */
+    #readerStage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.22), transparent 65%), var(--bg-app);
+      overflow: hidden;
+    }
+
+    /* Contenedor con proporción nativa del PDF y transformación de zoom/paneo */
+    #zoomViewport {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100%;
+      will-change: transform;
+      transform-origin: 0 0;
+    }
+
+    .book-frame {
+      position: relative;
+      display: flex;
+      align-items: stretch;
+      justify-content: center;
+      background: var(--bg-page);
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.18), 0 2px 10px rgba(0, 0, 0, 0.08);
+      overflow: hidden;
+      border-radius: 4px;
+    }
+
+    .page-slot {
+      position: relative;
+      flex: 1 1 50%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-page);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .page-slot.single { flex: 1 1 100%; }
+    .page-slot.hidden-slot { display: none; }
+
+    .base-canvas, .ink-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .ink-canvas.mode-read { pointer-events: none; }
+    .ink-canvas.mode-draw {
+      pointer-events: auto;
+      cursor: crosshair;
+      touch-action: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #spineDivider {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 20px;
+      transform: translateX(-50%);
+      pointer-events: none;
+      z-index: 32;
+      background: linear-gradient(
+        to right,
+        rgba(0, 0, 0, 0) 0%,
+        var(--spine-shadow) 48%,
+        var(--spine-shadow) 52%,
+        rgba(0, 0, 0, 0) 100%
+      );
+    }
+
+    .page-number-badge {
+      position: absolute;
+      bottom: 10px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-muted);
+      opacity: 0.72;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    #curlCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      z-index: 30;
+      pointer-events: none;
+      display: none;
+    }
+
+    .glass-bar {
+      background: var(--glass-bg);
+      backdrop-filter: blur(24px) saturate(118%);
+      -webkit-backdrop-filter: blur(24px) saturate(118%);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-highlight), var(--glass-shadow);
+      color: var(--text-main);
+    }
+
+    .chrome-bar {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+    }
+
+    #topChrome {
+      padding-top: max(0.75rem, env(safe-area-inset-top));
+    }
+
+    #bottomChrome {
+      padding-bottom: max(1rem, env(safe-area-inset-bottom));
+    }
+
+    .chrome-hidden-top {
+      opacity: 0;
+      transform: translateY(-110%);
+      pointer-events: none;
+    }
+
+    .chrome-hidden-bottom {
+      opacity: 0;
+      transform: translateY(110%);
+      pointer-events: none;
+    }
+
+    #drawToolbar {
+      top: max(1rem, env(safe-area-inset-top));
+      right: max(1rem, env(safe-area-inset-right));
+    }
+
+    .concepts-wheel {
+      width: 172px;
+      height: 172px;
+      border-radius: 9999px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(26px) saturate(120%);
+      -webkit-backdrop-filter: blur(26px) saturate(120%);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-highlight), 0 18px 42px rgba(0, 0, 0, 0.18), 0 3px 10px rgba(0, 0, 0, 0.08);
+      position: relative;
+      z-index: 52;
+    }
+
+    .wheel-node {
+      position: absolute;
+      width: 34px;
+      height: 34px;
+      border-radius: 9999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform: translate(-50%, -50%);
+      color: var(--text-main);
+      transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.18s ease, color 0.18s ease;
+    }
+
+    .wheel-node:hover {
+      transform: translate(-50%, -50%) scale(1.12);
+      background: rgba(128, 128, 128, 0.16);
+    }
+
+    .wheel-node.active {
+      background: var(--accent);
+      color: #ffffff;
+      box-shadow: 0 4px 14px rgba(0, 122, 255, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    }
+
+    .wheel-center-swatch {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 56px;
+      height: 56px;
+      border-radius: 9999px;
+      transform: translate(-50%, -50%);
+      border: 3px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24), inset 0 1px 2px rgba(255, 255, 255, 0.45);
+      transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s ease;
+    }
+
+    .wheel-center-swatch:hover {
+      transform: translate(-50%, -50%) scale(1.08);
+    }
+
+    #colorFanCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      z-index: 48;
+      display: none;
+      touch-action: none;
+      cursor: grab;
+    }
+    #colorFanCanvas:active { cursor: grabbing; }
+
+    #sidebar {
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #sidebar.sidebar-closed { transform: translateX(-105%); }
+    #sidebar.sidebar-open { transform: translateX(0); }
+
+    ::-webkit-scrollbar { width: 5px; }
+    ::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.35); border-radius: 999px; }
+  </style>
+</head>
+<body data-theme="light">
+
+  <!-- Input único de PDF -->
+  <input id="pdfFileInput" type="file" accept="application/pdf" class="hidden" />
+
+  <!-- =========================================================
+       BIBLIOTECA ESTILO APPLE BOOKS (PORTADAS REALES)
+       ========================================================= -->
+  <section id="libraryView" class="flex flex-col">
+    <header id="libraryHeader" class="sticky top-0 z-20 flex items-center justify-between py-5 bg-black/80 backdrop-blur-xl border-b border-white/10">
+      <h1 class="library-title text-3xl sm:text-4xl text-white">Library</h1>
+      <div class="flex items-center gap-2.5">
+        <div class="relative">
+          <button id="btnLibraryTheme" class="glass-bar px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 hover:opacity-90 active:scale-95 transition" title="Tema">
+            <span>Aa</span>
+          </button>
+          <div id="libraryThemeDropdown" class="hidden absolute right-0 top-full mt-2 w-44 glass-bar border rounded-2xl shadow-xl p-2 flex flex-col gap-1 z-50">
+            <button data-set-theme="auto" class="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 text-xs font-medium">
+              <span>Automático</span>
+              <i data-lucide="monitor-smartphone" class="w-3.5 h-3.5 opacity-75"></i>
+            </button>
+            <button data-set-theme="light" class="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 text-xs font-medium">
+              <span>Claro</span>
+              <span class="w-4 h-4 rounded-full border border-black/20 bg-[#fcfbf8]"></span>
+            </button>
+            <button data-set-theme="sepia" class="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 text-xs font-medium">
+              <span>Sepia</span>
+              <span class="w-4 h-4 rounded-full border border-black/20 bg-[#f6eedc]"></span>
+            </button>
+            <button data-set-theme="dark" class="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 text-xs font-medium">
+              <span>Oscuro</span>
+              <span class="w-4 h-4 rounded-full border border-white/20 bg-[#1b1b1e]"></span>
+            </button>
+          </div>
+        </div>
+        <button id="btnImportPdf" class="glass-bar flex items-center gap-2 px-4 py-2 rounded-full font-semibold text-sm hover:opacity-90 active:scale-95 transition">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          <span>Importar PDF</span>
+        </button>
+      </div>
+    </header>
+    <div class="flex-1 px-6 sm:px-10 py-8 pb-20">
+      <div id="libraryGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-x-7 gap-y-10 max-w-7xl mx-auto items-end"></div>
+    </div>
+  </section>
+
+  <!-- Modal Liquid Glass para Renombrar PDF -->
+  <div id="renameModal" class="hidden fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
+    <div class="liquid-glass-dark rounded-2xl p-5 w-full max-w-sm text-white space-y-4">
+      <div class="text-base font-semibold">Renombrar libro</div>
+      <input id="renameInput" type="text" class="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/20 text-white text-sm outline-none focus:border-blue-400" placeholder="Nuevo nombre" />
+      <div class="flex items-center justify-end gap-2">
+        <button id="btnCancelRename" class="px-4 py-2 rounded-xl text-xs font-medium text-neutral-300 hover:bg-white/10 transition">Cancelar</button>
+        <button id="btnConfirmRename" class="px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white transition">Guardar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       ESCENARIO DE LECTURA FULL-SCREEN + ZOOM/PANEO
+       ========================================================= -->
+  <main id="readerStage">
+    <div id="zoomViewport">
+      <div id="bookFrame" class="book-frame">
+        <div id="leftPageSlot" class="page-slot">
+          <canvas id="leftBaseCanvas" class="base-canvas"></canvas>
+          <canvas id="leftInkCanvas" class="ink-canvas mode-read"></canvas>
+          <span id="leftPageNum" class="page-number-badge left-4">1</span>
+        </div>
+
+        <div id="spineDivider"></div>
+
+        <div id="rightPageSlot" class="page-slot">
+          <canvas id="rightBaseCanvas" class="base-canvas"></canvas>
+          <canvas id="rightInkCanvas" class="ink-canvas mode-read"></canvas>
+          <span id="rightPageNum" class="page-number-badge right-4">2</span>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <button id="zoomResetPill" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] glass-bar rounded-full px-4 py-2 text-xs font-semibold flex items-center gap-2 hover:scale-105 active:scale-95 transition">
+    <i data-lucide="zoom-out" class="w-3.5 h-3.5"></i>
+    <span id="zoomResetLabel">100% · Restablecer zoom</span>
+  </button>
+
+  <canvas id="curlCanvas"></canvas>
+  <canvas id="colorFanCanvas"></canvas>
+
+  <!-- =========================================================
+       BARRA SUPERIOR FLOTANTE (LIQUID GLASS)
+       ========================================================= -->
+  <header id="topChrome" class="chrome-bar chrome-hidden-top fixed top-0 left-0 right-0 z-40 px-3 sm:px-5">
+    <div class="glass-bar rounded-2xl px-3 py-2 flex items-center justify-between gap-2 max-w-5xl mx-auto">
+      <div class="flex items-center gap-1 min-w-0">
+        <button id="btnBackLibrary" class="px-2 py-1.5 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 transition flex items-center gap-1 text-xs font-semibold" title="Volver a Library">
+          <i data-lucide="chevron-left" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Library</span>
+        </button>
+        <button id="btnOpenSidebar" class="p-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 transition" title="Índice y marcadores">
+          <i data-lucide="list" class="w-4 h-4"></i>
+        </button>
+        <div class="min-w-0 px-1">
+          <div id="bookTitle" class="text-xs font-semibold truncate">Guía de Estudio Visual</div>
+          <div class="flex items-center gap-1.5 text-[10px] opacity-65">
+            <span id="syncDot" class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            <span id="syncText">Guardado</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1 shrink-0">
+        <button id="btnToggleDraw" class="p-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 transition" title="Anotar con lápiz">
+          <i data-lucide="pen-tool" class="w-4 h-4"></i>
+        </button>
+
+        <div class="relative">
+          <button id="btnThemeMenu" class="px-2.5 py-1.5 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 transition text-xs font-semibold" title="Tema de lectura">
+            Aa
+          </button>
+          <div id="themeDropdown" class="hidden absolute right-0 top-full mt-2 w-44 glass-bar border rounded-2xl shadow-xl p-2 flex flex-col gap-1">
+            <button data-set-theme="auto" class="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 text-xs font-medium">
+              <span>Automático</span>
+              <i data-lucide="monitor-smartphone" class="w-3.5 h-3.5 opacity-75"></i>
+            </button>
+            <button data-set-theme="light" class="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 text-xs font-medium">
+              <span>Claro</span>
+              <span class="w-4 h-4 rounded-full border border-black/20 bg-[#fcfbf8]"></span>
+            </button>
+            <button data-set-theme="sepia" class="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 text-xs font-medium">
+              <span>Sepia</span>
+              <span class="w-4 h-4 rounded-full border border-black/20 bg-[#f6eedc]"></span>
+            </button>
+            <button data-set-theme="dark" class="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 text-xs font-medium">
+              <span>Oscuro</span>
+              <span class="w-4 h-4 rounded-full border border-white/20 bg-[#1b1b1e]"></span>
+            </button>
+          </div>
+        </div>
+
+        <button id="btnBookmark" class="p-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 transition" title="Agregar/quitar marcador">
+          <i data-lucide="bookmark" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- =========================================================
+       BARRA INFERIOR FLOTANTE (PROGRESO)
+       ========================================================= -->
+  <footer id="bottomChrome" class="chrome-bar chrome-hidden-bottom fixed bottom-0 left-0 right-0 z-40 px-3 sm:px-5">
+    <div class="glass-bar rounded-2xl px-4 py-2.5 max-w-xl mx-auto flex items-center gap-3">
+      <button id="btnPrevPage" class="p-1.5 rounded-lg hover:bg-black/10 transition" title="Página anterior">
+        <i data-lucide="chevron-left" class="w-4 h-4"></i>
+      </button>
+      <input id="pageSlider" type="range" min="1" max="6" value="1" class="flex-1 accent-blue-600 cursor-pointer" />
+      <button id="btnNextPage" class="p-1.5 rounded-lg hover:bg-black/10 transition" title="Página siguiente">
+        <i data-lucide="chevron-right" class="w-4 h-4"></i>
+      </button>
+      <span id="pageIndicator" class="text-[11px] font-semibold tabular-nums whitespace-nowrap min-w-[46px] text-right">1 / 6</span>
+    </div>
+  </footer>
+
+  <!-- =========================================================
+       RUEDA RADIAL ESTILO CONCEPTS (ESQUINA SUPERIOR DERECHA)
+       ========================================================= -->
+  <div id="drawToolbar" class="hidden fixed z-[55] select-none flex flex-col items-end gap-2">
+    <div class="flex items-center gap-2">
+      <div id="activeColorBadge" class="hidden glass-bar border rounded-full px-3 py-1 shadow-md text-[11px] font-semibold flex items-center gap-2">
+        <span id="activeColorDot" class="w-3 h-3 rounded-full border border-black/20" style="background-color:#101820;"></span>
+        <span id="activeColorText">100 Black</span>
+      </div>
+      <button id="btnDoneDraw" class="px-3.5 py-1.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-lg transition">
+        Listo
+      </button>
+    </div>
+
+    <div id="recentColorsBar" class="glass-bar border rounded-full px-2 py-1 flex items-center gap-1.5 shadow-md"></div>
+
+    <div id="conceptsWheel" class="concepts-wheel">
+      <button data-tool="calligraphy" class="wheel-node active" style="left: 50%; top: 15.5%;" title="Pluma caligráfica (velocidad + presión)">
+        <i data-lucide="feather" class="w-4 h-4"></i>
+      </button>
+      <button data-tool="pen" class="wheel-node" style="left: 79%; top: 28.5%;" title="Pluma fina">
+        <i data-lucide="pen" class="w-4 h-4"></i>
+      </button>
+      <button data-tool="highlighter" class="wheel-node" style="left: 85.5%; top: 58.5%;" title="Marcatextos">
+        <i data-lucide="highlighter" class="w-4 h-4"></i>
+      </button>
+      <button data-tool="eraser" class="wheel-node" style="left: 66%; top: 83%;" title="Borrador">
+        <i data-lucide="eraser" class="w-4 h-4"></i>
+      </button>
+      <button id="btnUndo" class="wheel-node" style="left: 34%; top: 83%;" title="Deshacer">
+        <i data-lucide="undo-2" class="w-4 h-4"></i>
+      </button>
+      <button id="btnRedo" class="wheel-node" style="left: 14.5%; top: 58.5%;" title="Rehacer">
+        <i data-lucide="redo-2" class="w-4 h-4"></i>
+      </button>
+      <button id="btnSizeToggle" class="wheel-node" style="left: 21%; top: 28.5%;" title="Grosor">
+        <i data-lucide="circle-dot" class="w-4 h-4"></i>
+      </button>
+
+      <button id="btnWheelColor" class="wheel-center-swatch" style="background-color: #101820;" title="Abrir abanico giratorio de colores Copic"></button>
+    </div>
+
+    <div id="sizePopover" class="hidden glass-bar border shadow-xl rounded-2xl px-3 py-2 flex flex-col gap-2 whitespace-nowrap">
+      <div class="flex items-center gap-2">
+        <button data-quick-size="2" class="size-dot w-4 h-4 rounded-full flex items-center justify-center hover:bg-black/10"><span class="w-1.5 h-1.5 rounded-full bg-current"></span></button>
+        <button data-quick-size="4" class="size-dot w-5 h-5 rounded-full flex items-center justify-center hover:bg-black/10"><span class="w-2.5 h-2.5 rounded-full bg-current"></span></button>
+        <button data-quick-size="7" class="size-dot w-6 h-6 rounded-full flex items-center justify-center hover:bg-black/10"><span class="w-3.5 h-3.5 rounded-full bg-current"></span></button>
+        <input id="strokeSizeInput" type="range" min="1" max="16" value="4" class="w-20 accent-blue-600 cursor-pointer" title="Grosor" />
+        <span id="sizeLabel" class="text-[10px] font-semibold tabular-nums w-4 text-center">4</span>
+      </div>
+      <div class="flex items-center gap-2 border-t border-black/10 dark:border-white/10 pt-1.5">
+        <span class="text-[10px] font-semibold opacity-70 w-11">Smooth</span>
+        <input id="smoothInput" type="range" min="0" max="100" value="45" class="flex-1 accent-blue-600 cursor-pointer" title="Suavizado de trazo" />
+        <span id="smoothLabel" class="text-[10px] font-semibold tabular-nums w-7 text-right">45%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       PANEL LATERAL DE ÍNDICE Y MARCADORES
+       ========================================================= -->
+  <aside id="sidebar" class="sidebar-closed fixed top-0 left-0 bottom-0 z-[70] w-80 max-w-[85vw] glass-bar border-r shadow-2xl flex flex-col">
+    <div class="p-4 border-b border-black/10 dark:border-white/10 flex items-center justify-between">
+      <span class="text-sm font-bold tracking-tight">Contenido</span>
+      <button id="btnCloseSidebar" class="p-1.5 rounded-lg hover:bg-black/10 transition">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+
+    <div class="flex-1 overflow-y-auto p-3 space-y-5">
+      <section>
+        <h2 class="text-[10px] font-bold uppercase tracking-widest opacity-60 px-2 mb-2">Índice</h2>
+        <div id="sidebarToc" class="space-y-1"></div>
+      </section>
+
+      <section>
+        <h2 class="text-[10px] font-bold uppercase tracking-widest opacity-60 px-2 mb-2">Marcadores</h2>
+        <div id="sidebarBookmarks" class="space-y-1"></div>
+      </section>
+    </div>
+
+    <div class="p-3 border-t border-black/10 dark:border-white/10 flex justify-between items-center text-[10px] opacity-65">
+      <span>FolioStudio</span>
+      <button id="btnClearBookInk" class="text-red-500 hover:underline font-medium">Limpiar anotaciones</button>
+    </div>
+  </aside>
+
+  <div id="toast" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[80] opacity-0 transition-opacity duration-200 px-3.5 py-1.5 rounded-full bg-black/80 text-white text-xs font-medium shadow-lg"></div>
+
+  <script>
+    // =========================================================
+    // ALMACENAMIENTO PERSISTENTE (IndexedDB) + CONFIG NUBE
+    // =========================================================
+    const CLOUD_CONFIG = {
+      enabled: false, // Cambia a true cuando pegues tus claves de Supabase o Firebase
+      provider: 'supabase', // 'supabase' | 'firebase'
+      supabaseUrl: 'TU_SUPABASE_URL',
+      supabaseAnonKey: 'TU_SUPABASE_ANON_KEY',
+      bucket: 'pdfs'
+    };
+
+    const IDB_NAME = 'FolioStudioDB';
+    const IDB_VERSION = 1;
+    const THEME_STORAGE_KEY = 'foliostudio_theme_pref';
+    let idbPromise = null;
+
+    function openDB() {
+      if (idbPromise) return idbPromise;
+      idbPromise = new Promise((resolve, reject) => {
+        const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains('books')) {
+            db.createObjectStore('books', { keyPath: 'id' });
+          }
+          if (!db.objectStoreNames.contains('pdfs')) {
+            db.createObjectStore('pdfs', { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      return idbPromise;
+    }
+
+    async function idbPut(storeName, value) {
+      try {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).put(value);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (err) {
+        console.warn('IndexedDB put error:', err);
+      }
+    }
+
+    async function idbGet(storeName, key) {
+      try {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const req = tx.objectStore(storeName).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => reject(req.error);
+        });
+      } catch (err) {
+        console.warn('IndexedDB get error:', err);
+        return null;
+      }
+    }
+
+    async function idbGetAll(storeName) {
+      try {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const req = tx.objectStore(storeName).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+      } catch (err) {
+        console.warn('IndexedDB getAll error:', err);
+        return [];
+      }
+    }
+
+    async function idbDelete(storeName, key) {
+      try {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).delete(key);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (err) {
+        console.warn('IndexedDB delete error:', err);
+      }
+    }
+
+    const DEMO_PAGES = [
+      {
+        chapter: '1. Portada y bienvenida',
+        kicker: 'FOLIOSTUDIO · EDICIÓN DE ESTUDIO',
+        title: 'El arte de leer\ny anotar a mano',
+        subtitle: 'Un espacio minimalista pensado para estudiar libros en PDF con tu tableta, iPad o celular.',
+        accent: '#007aff',
+        body: [
+          'Toca el centro de la pantalla en cualquier momento para mostrar u ocultar los controles flotantes.',
+          'Arrastra desde cualquier altura vertical del borde para doblar la página y ver la siguiente hoja debajo.'
+        ]
+      },
+      {
+        chapter: '2. Doblez de página',
+        kicker: 'CAPÍTULO II',
+        title: 'Física del papel\ny doble cara',
+        subtitle: 'La hoja sigue la posición de tu dedo o lápiz manteniendo el lomo siempre anclado al centro.',
+        accent: '#0086AC',
+        body: [
+          'Al doblar desde una esquina la hoja gira en diagonal; desde la franja central se dobla limpia y recta.',
+          'Tus trazos y subrayados se mueven integrados con la página como tinta real sobre papel.'
+        ]
+      },
+      {
+        chapter: '3. Rueda Concepts',
+        kicker: 'CAPÍTULO III',
+        title: 'Herramientas\nestilo Concepts',
+        subtitle: 'Pluma caligráfica sensible a velocidad y presión, marcatextos, borrador y deshacer/rehacer.',
+        accent: '#55A630',
+        body: [
+          'Abre el modo lápiz desde la barra superior y toca el círculo central de la rueda para desplegar el abanico Copic.',
+          'Arrastra con tu dedo o lápiz para girar los anillos de colores y elegir cualquier tono al instante.'
+        ]
+      },
+      {
+        chapter: '4. Zoom inteligente',
+        kicker: 'CAPÍTULO IV',
+        title: 'Detalle nítido\nsin pixelar',
+        subtitle: 'Acerca con la rueda del mouse o pellizca con dos dedos hacia la zona que quieres estudiar.',
+        accent: '#CE5C2A',
+        body: [
+          'Mientras el zoom está activo, el paso de página se bloquea automáticamente para que puedas moverte con comodidad.',
+          'Pulsa la píldora inferior para regresar al 100% y continuar pasando páginas.'
+        ]
+      },
+      {
+        chapter: '5. Paleta Copic',
+        kicker: 'CAPÍTULO V',
+        title: 'Color organizado\npor familias',
+        subtitle: 'Anillo interior fluorescente, neutrales N y C, y rayos escalonados de tonos intensos a pastel.',
+        accent: '#B52E6C',
+        body: [
+          'Cada familia cromática conserva su longitud natural, replicando el abanico radial de estudio.',
+          'Los últimos colores que seleccionas aparecen en la barra superior de la rueda para reutilizarlos rápido.'
+        ]
+      },
+      {
+        chapter: '6. Tu propio PDF',
+        kicker: 'CAPÍTULO VI',
+        title: 'Estudia con\ntus documentos',
+        subtitle: 'Carga cualquier archivo PDF local respetando su proporción nativa sin márgenes artificiales.',
+        accent: '#52569A',
+        body: [
+          'Pulsa "Importar PDF" en Library para importar tu libro; FolioStudio extraerá el índice automáticamente si está incluido o si detecta una página de Contenido.',
+          'Tu progreso, marcadores y anotaciones se guardan de forma local en tu navegador.'
+        ]
+      }
+    ];
+
+    const COLOR_WHEEL_FAMILIES = [
+      { code: 'YG',  shades: [
+        { c: 'YG09', h: '#55A630' }, { c: 'YG07', h: '#70BE44' }, { c: 'YG06', h: '#8AD055' },
+        { c: 'YG05', h: '#A9DF71' }, { c: 'YG03', h: '#C4E996' }, { c: 'YG01', h: '#D9F2B8' },
+        { c: 'YG00', h: '#EDF8DC' }, { c: 'YG0000', h: '#F6FCEB' }
+      ]},
+      { code: 'YG2', shades: [
+        { c: 'YG25', h: '#759C48' }, { c: 'YG23', h: '#8EB35B' }, { c: 'YG21', h: '#A9C873' },
+        { c: 'YG11', h: '#C5DD93' }, { c: 'YG41', h: '#DCEBB5' }
+      ]},
+      { code: 'G',   shades: [
+        { c: 'G29', h: '#1E4D32' }, { c: 'G28', h: '#2E6B47' }, { c: 'G24', h: '#4EA16C' },
+        { c: 'G21', h: '#6FBC88' }, { c: 'G20', h: '#98D4AA' }, { c: 'G40', h: '#BFE4CA' },
+        { c: 'G43', h: '#D3EBDA' }, { c: 'G46', h: '#E1F3E6' }
+      ]},
+      { code: 'G0',  shades: [
+        { c: 'G09', h: '#1B5E43' }, { c: 'G07', h: '#2A8963' }, { c: 'G05', h: '#3AA87B' },
+        { c: 'G03', h: '#5CC497' }, { c: 'G02', h: '#8CD9B7' }, { c: 'G00', h: '#BCEAD5' },
+        { c: 'G000', h: '#D8F3E6' }, { c: 'G0000', h: '#ECFAF3' }
+      ]},
+      { code: 'BG',  shades: [
+        { c: 'BG18', h: '#005F69' }, { c: 'BG15', h: '#007681' }, { c: 'BG13', h: '#00929D' },
+        { c: 'BG11', h: '#52C9CF' }, { c: 'BG10', h: '#8ADDE0' }, { c: 'BG32', h: '#BDECEF' }
+      ]},
+      { code: 'BG0', shades: [
+        { c: 'BG09', h: '#005570' }, { c: 'BG07', h: '#006A8A' }, { c: 'BG05', h: '#0086AC' },
+        { c: 'BG02', h: '#1AA4CA' }, { c: 'BG01', h: '#50BEE0' }, { c: 'BG000', h: '#8BD3EC' },
+        { c: 'BG0000', h: '#C9ECF7' }
+      ]},
+      { code: 'B',   shades: [
+        { c: 'B29', h: '#00386B' }, { c: 'B28', h: '#004B87' }, { c: 'B26', h: '#0062AD' },
+        { c: 'B24', h: '#1F7FC8' }, { c: 'B23', h: '#52A1DF' }, { c: 'B21', h: '#8AC0EE' },
+        { c: 'B00', h: '#BCD9F6' }, { c: 'B000', h: '#D8EAFB' }, { c: 'B0000', h: '#EDF5FD' }
+      ]},
+      { code: 'BV',  shades: [
+        { c: 'BV08', h: '#3D4078' }, { c: 'BV04', h: '#52569A' }, { c: 'BV02', h: '#6B6FB5' },
+        { c: 'BV01', h: '#8E92CE' }, { c: 'BV00', h: '#B1B4E0' }
+      ]},
+      { code: 'V',   shades: [
+        { c: 'V09', h: '#553075' }, { c: 'V06', h: '#704495' }, { c: 'V05', h: '#8E5FB3' },
+        { c: 'V04', h: '#AF85CC' }, { c: 'V01', h: '#CBAAD9' }, { c: 'V000', h: '#E8D9F0' }
+      ]},
+      { code: 'RV',  shades: [
+        { c: 'RV19', h: '#8F2052' }, { c: 'RV17', h: '#B52E6C' }, { c: 'RV14', h: '#D64F8B' },
+        { c: 'RV13', h: '#E77EA9' }, { c: 'RV11', h: '#F2AAC7' }, { c: 'RV10', h: '#F8CDE0' },
+        { c: 'RV00', h: '#FDE9F2' }
+      ]},
+      { code: 'R',   shades: [
+        { c: 'R29', h: '#8C1520' }, { c: 'R27', h: '#B51F2D' }, { c: 'R24', h: '#D63D49' },
+        { c: 'R22', h: '#E96A72' }, { c: 'R20', h: '#F49AA0' }, { c: 'R00', h: '#FAD2D4' },
+        { c: 'R000', h: '#FDEAEA' }
+      ]},
+      { code: 'YR',  shades: [
+        { c: 'YR09', h: '#A8441F' }, { c: 'YR07', h: '#CE5C2A' }, { c: 'YR04', h: '#EA7C43' },
+        { c: 'YR02', h: '#F4A270' }, { c: 'YR01', h: '#F9C49E' }, { c: 'YR00', h: '#FCDEC6' }
+      ]},
+      { code: 'Y',   shades: [
+        { c: 'Y19', h: '#A87D00' }, { c: 'Y18', h: '#CE9E00' }, { c: 'Y17', h: '#EBBF12' },
+        { c: 'Y15', h: '#F6D64E' }, { c: 'Y13', h: '#FAE588' }, { c: 'Y11', h: '#FCF0B6' },
+        { c: 'Y00', h: '#FEF8DC' }, { c: 'Y0000', h: '#FFFDF0' }
+      ]},
+      { code: 'E',   shades: [
+        { c: 'E29', h: '#4A3122' }, { c: 'E27', h: '#634330' }, { c: 'E25', h: '#7D5840' },
+        { c: 'E23', h: '#9E7B60' }, { c: 'E21', h: '#C2A388' }, { c: 'E00', h: '#E0CCB8' },
+        { c: 'E000', h: '#EFE3D6' }, { c: 'E0000', h: '#F7F1EA' }
+      ]}
+    ];
+
+    const FLUORESCENT_RING = [
+      { code: 'FV2',  hex: '#6B6CE6' }, { code: 'FB2',  hex: '#3693FF' },
+      { code: 'FBG2', hex: '#43C9F2' }, { code: 'FYG2', hex: '#71C44A' },
+      { code: 'FYG1', hex: '#E4EF5F' }, { code: 'FY1',  hex: '#FBE855' },
+      { code: 'FYR1', hex: '#FFA742' }, { code: 'FRV1', hex: '#F98CCB' }
+    ];
+
+    const NEUTRAL_RING = [
+      { code: 'N0',  hex: '#ECECEF' }, { code: 'N1',  hex: '#DFE0E3' }, { code: 'N2',  hex: '#CCCDD2' },
+      { code: 'N3',  hex: '#B3B4BA' }, { code: 'N4',  hex: '#97989F' }, { code: 'N5',  hex: '#7C7D83' },
+      { code: 'N6',  hex: '#64656B' }, { code: 'N7',  hex: '#4C4D52' }, { code: 'N8',  hex: '#393A3E' },
+      { code: 'N9',  hex: '#28292D' }, { code: 'N10', hex: '#1B1C1F' },
+      { code: 'C10', hex: '#23282D' }, { code: 'C9',  hex: '#32383E' }, { code: 'C8',  hex: '#444C54' },
+      { code: 'C7',  hex: '#57616B' }, { code: 'C6',  hex: '#6E7882' }, { code: 'C5',  hex: '#848F99' },
+      { code: 'C4',  hex: '#9DA7B0' }, { code: 'C3',  hex: '#B6BFC7' }, { code: 'C2',  hex: '#CCD4DB' },
+      { code: 'C1',  hex: '#DEE4E8' }, { code: 'C0',  hex: '#EEF2F5' }
+    ];
+
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    const state = {
+      view: 'library',
+      bookId: 'demo-folio-studio-v4',
+      bookTitle: 'Guía de Estudio Visual',
+      source: 'demo',
+      pdfDoc: null,
+      pdfAspect: null,
+      pdfBuffers: {},
+      library: [
+        {
+          id: 'demo-folio-studio-v4',
+          title: 'Guía de Estudio Visual',
+          source: 'demo',
+          totalPages: DEMO_PAGES.length,
+          currentPage: 1,
+          aspect: 0.72,
+          coverDataUrl: null
+        }
+      ],
+      totalPages: DEMO_PAGES.length,
+      currentPage: 1,
+      spreadMode: window.innerWidth >= 900 && window.innerWidth > window.innerHeight,
+      themePref: 'auto',
+      theme: window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+      chromeVisible: false,
+      interactionMode: 'read',
+      tool: 'calligraphy',
+      color: '#101820',
+      colorLabel: '100 Black',
+      recentColors: [
+        { hex: '#101820', label: '100' },
+        { hex: '#0062AD', label: 'B26' },
+        { hex: '#D63D49', label: 'R24' },
+        { hex: '#3AA87B', label: 'G05' },
+        { hex: '#EBBF12', label: 'Y17' }
+      ],
+      size: 4,
+      smooth: 45,
+      toc: DEMO_PAGES.map((p, i) => ({ title: p.chapter, page: i + 1 })),
+      bookmarks: [],
+      strokesByPage: {},
+      undoStack: [],
+      redoStack: [],
+      activePointer: null,
+      currentStroke: null,
+      lastWidth: 4,
+      saveTimer: null,
+      renderSeq: 0,
+      zoom: 1,
+      panX: 0,
+      panY: 0
+    };
+
+    const el = {
+      body: document.body,
+      themeColorMeta: document.getElementById('themeColorMeta'),
+      libraryView: document.getElementById('libraryView'),
+      libraryGrid: document.getElementById('libraryGrid'),
+      btnImportPdf: document.getElementById('btnImportPdf'),
+      btnBackLibrary: document.getElementById('btnBackLibrary'),
+      pdfFileInput: document.getElementById('pdfFileInput'),
+      stage: document.getElementById('readerStage'),
+      zoomViewport: document.getElementById('zoomViewport'),
+      bookFrame: document.getElementById('bookFrame'),
+      zoomResetPill: document.getElementById('zoomResetPill'),
+      zoomResetLabel: document.getElementById('zoomResetLabel'),
+      leftSlot: document.getElementById('leftPageSlot'),
+      rightSlot: document.getElementById('rightPageSlot'),
+      spine: document.getElementById('spineDivider'),
+      leftBase: document.getElementById('leftBaseCanvas'),
+      leftInk: document.getElementById('leftInkCanvas'),
+      rightBase: document.getElementById('rightBaseCanvas'),
+      rightInk: document.getElementById('rightInkCanvas'),
+      leftPageNum: document.getElementById('leftPageNum'),
+      rightPageNum: document.getElementById('rightPageNum'),
+      curlCanvas: document.getElementById('curlCanvas'),
+      colorFanCanvas: document.getElementById('colorFanCanvas'),
+      topChrome: document.getElementById('topChrome'),
+      bottomChrome: document.getElementById('bottomChrome'),
+      drawToolbar: document.getElementById('drawToolbar'),
+      btnWheelColor: document.getElementById('btnWheelColor'),
+      activeColorBadge: document.getElementById('activeColorBadge'),
+      activeColorDot: document.getElementById('activeColorDot'),
+      activeColorText: document.getElementById('activeColorText'),
+      recentColorsBar: document.getElementById('recentColorsBar'),
+      sizePopover: document.getElementById('sizePopover'),
+      sizeLabel: document.getElementById('sizeLabel'),
+      smoothInput: document.getElementById('smoothInput'),
+      smoothLabel: document.getElementById('smoothLabel'),
+      sidebar: document.getElementById('sidebar'),
+      sidebarToc: document.getElementById('sidebarToc'),
+      sidebarBookmarks: document.getElementById('sidebarBookmarks'),
+      bookTitle: document.getElementById('bookTitle'),
+      syncDot: document.getElementById('syncDot'),
+      syncText: document.getElementById('syncText'),
+      pageSlider: document.getElementById('pageSlider'),
+      pageIndicator: document.getElementById('pageIndicator'),
+      btnBookmark: document.getElementById('btnBookmark'),
+      btnThemeMenu: document.getElementById('btnThemeMenu'),
+      themeDropdown: document.getElementById('themeDropdown'),
+      btnLibraryTheme: document.getElementById('btnLibraryTheme'),
+      libraryThemeDropdown: document.getElementById('libraryThemeDropdown'),
+      renameModal: document.getElementById('renameModal'),
+      renameInput: document.getElementById('renameInput'),
+      toast: document.getElementById('toast')
+    };
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showToast(msg) {
+      el.toast.textContent = msg;
+      el.toast.style.opacity = '1';
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => { el.toast.style.opacity = '0'; }, 1800);
+    }
+
+    function getThemeColors() {
+      if (state.theme === 'dark') return { bg: '#18181b', text: '#f2f2f0', muted: '#9a9a9e', rule: 'rgba(255,255,255,0.12)' };
+      if (state.theme === 'sepia') return { bg: '#f6eedc', text: '#3b2f21', muted: '#7a6852', rule: 'rgba(59,47,33,0.14)' };
+      return { bg: '#fcfbf8', text: '#1f1f1d', muted: '#6e6c66', rule: 'rgba(0,0,0,0.08)' };
+    }
+
+    function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+      const words = text.split(' ');
+      let line = '';
+      let curY = y;
+      for (let i = 0; i < words.length; i++) {
+        const testLine = line + words[i] + ' ';
+        if (ctx.measureText(testLine).width > maxWidth && i > 0) {
+          ctx.fillText(line.trim(), x, curY);
+          line = words[i] + ' ';
+          curY += lineHeight;
+        } else {
+          line = testLine;
+        }
+      }
+      ctx.fillText(line.trim(), x, curY);
+      return curY + lineHeight;
+    }
+
+    async function renderPageBase(ctx, pageNum, width, height) {
+      const t = getThemeColors();
+      ctx.fillStyle = t.bg;
+      ctx.fillRect(0, 0, width, height);
+      if (!pageNum || pageNum < 1 || pageNum > state.totalPages) return;
+
+      if (state.source === 'pdf' && state.pdfDoc) {
+        try {
+          const page = await state.pdfDoc.getPage(pageNum);
+          const vp = page.getViewport({ scale: 1 });
+          const scale = Math.min(width / vp.width, height / vp.height);
+          const scaled = page.getViewport({ scale });
+          ctx.save();
+          ctx.translate((width - scaled.width) / 2, (height - scaled.height) / 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, scaled.width, scaled.height);
+          await page.render({ canvasContext: ctx, viewport: scaled }).promise;
+          ctx.restore();
+          return;
+        } catch (err) {
+          console.error('Error renderizando PDF:', err);
+        }
+      }
+
+      const data = DEMO_PAGES[pageNum - 1];
+      if (!data) return;
+
+      const padX = Math.max(28, Math.min(72, width * 0.11));
+      const maxW = width - padX * 2;
+      let y = Math.max(48, height * 0.12);
+
+      ctx.fillStyle = data.accent;
+      ctx.fillRect(padX, y, 42, 4);
+      y += 28;
+
+      ctx.font = `700 ${Math.max(10, Math.round(width * 0.021))}px Inter, sans-serif`;
+      ctx.fillText(data.kicker, padX, y);
+      y += Math.max(28, height * 0.055);
+
+      ctx.fillStyle = t.text;
+      const titleSize = Math.max(24, Math.min(44, Math.round(width * 0.068)));
+      ctx.font = `600 ${titleSize}px Newsreader, Georgia, serif`;
+      for (const ln of data.title.split('\n')) y = wrapText(ctx, ln, padX, y, maxW, titleSize * 1.15);
+      y += 10;
+
+      ctx.fillStyle = t.muted;
+      const subSize = Math.max(13, Math.min(18, Math.round(width * 0.028)));
+      ctx.font = `italic 400 ${subSize}px Newsreader, Georgia, serif`;
+      y = wrapText(ctx, data.subtitle, padX, y, maxW, subSize * 1.45);
+      y += 20;
+
+      ctx.fillStyle = t.rule;
+      ctx.fillRect(padX, y, maxW, 1);
+      y += 28;
+
+      ctx.fillStyle = t.text;
+      const bodySize = Math.max(14, Math.min(18, Math.round(width * 0.027)));
+      ctx.font = `400 ${bodySize}px Newsreader, Georgia, serif`;
+      for (const p of data.body) {
+        y = wrapText(ctx, p, padX, y, maxW, bodySize * 1.62);
+        y += 14;
+      }
+
+      const noteY = Math.max(y + 18, height * 0.72);
+      if (noteY < height - 60) {
+        ctx.strokeStyle = t.rule;
+        ctx.lineWidth = 1;
+        for (let ly = noteY; ly < height - 56; ly += 28) {
+          ctx.beginPath();
+          ctx.moveTo(padX, ly);
+          ctx.lineTo(width - padX, ly);
+          ctx.stroke();
+        }
+        ctx.fillStyle = t.muted;
+        ctx.font = `500 10px Inter, sans-serif`;
+        ctx.fillText('ESPACIO PARA NOTAS', padX, noteY - 10);
+      }
+    }
+
+    function getVisiblePages() {
+      if (!state.spreadMode) return [state.currentPage, null];
+      const left = state.currentPage % 2 === 0 ? Math.max(1, state.currentPage - 1) : state.currentPage;
+      const right = left + 1 <= state.totalPages ? left + 1 : null;
+      return [left, right];
+    }
+
+    function getPageMetrics() {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      if (state.source === 'pdf' && state.pdfAspect) {
+        const aspect = state.pdfAspect;
+        const spreadAspect = state.spreadMode ? aspect * 2 : aspect;
+        let bookW = vw;
+        let bookH = bookW / spreadAspect;
+        if (bookH > vh) {
+          bookH = vh;
+          bookW = bookH * spreadAspect;
+        }
+        const pageW = Math.max(1, Math.floor(state.spreadMode ? bookW / 2 : bookW));
+        const pageH = Math.max(1, Math.floor(bookH));
+        const finalBookW = state.spreadMode ? pageW * 2 : pageW;
+        return {
+          pageW, pageH,
+          bookW: finalBookW,
+          bookH: pageH,
+          offsetX: Math.floor((vw - finalBookW) / 2),
+          offsetY: Math.floor((vh - pageH) / 2)
+        };
+      }
+      const pageW = Math.max(1, Math.floor(state.spreadMode ? vw / 2 : vw));
+      const pageH = Math.max(1, Math.floor(vh));
+      const finalBookW = state.spreadMode ? pageW * 2 : pageW;
+      return {
+        pageW, pageH,
+        bookW: finalBookW,
+        bookH: pageH,
+        offsetX: Math.floor((vw - finalBookW) / 2),
+        offsetY: 0
+      };
+    }
+
+    function getLiveBookRect() {
+      const rect = el.bookFrame.getBoundingClientRect();
+      const pageW = state.spreadMode ? rect.width * 0.5 : rect.width;
+      const pageH = rect.height;
+      return { pageW, pageH, offsetX: rect.left, offsetY: rect.top };
+    }
+
+    let zoomRenderTimer = null;
+    function scheduleCrispZoomRender() {
+      clearTimeout(zoomRenderTimer);
+      zoomRenderTimer = setTimeout(() => {
+        if (!curl.active && !curl.animating) renderSpread();
+      }, 150);
+    }
+
+    function applyZoomTransform() {
+      el.zoomViewport.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+      if (state.zoom > 1.01) {
+        el.zoomResetPill.classList.remove('hidden');
+        el.zoomResetLabel.textContent = `${Math.round(state.zoom * 100)}% · Restablecer zoom`;
+      } else {
+        el.zoomResetPill.classList.add('hidden');
+      }
+    }
+
+    function resetZoom() {
+      state.zoom = 1;
+      state.panX = 0;
+      state.panY = 0;
+      applyZoomTransform();
+      scheduleCrispZoomRender();
+    }
+
+    function zoomAtPoint(newZoom, focalX, focalY) {
+      const clamped = Math.max(1, Math.min(4, newZoom));
+      if (clamped <= 1.01) {
+        resetZoom();
+        return;
+      }
+      const prevZoom = state.zoom;
+      const worldX = (focalX - state.panX) / prevZoom;
+      const worldY = (focalY - state.panY) / prevZoom;
+      state.zoom = clamped;
+      state.panX = focalX - worldX * clamped;
+      state.panY = focalY - worldY * clamped;
+      applyZoomTransform();
+      scheduleCrispZoomRender();
+    }
+
+    function renderInkOnly() {
+      const { pageW, pageH } = getPageMetrics();
+      const baseDpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(4, baseDpr * Math.max(1, state.zoom));
+      const [leftNum, rightNum] = getVisiblePages();
+      renderInkLayer(el.leftInk, leftNum, pageW, pageH, dpr);
+      if (state.spreadMode) {
+        renderInkLayer(el.rightInk, rightNum, pageW, pageH, dpr);
+      }
+    }
+
+    async function renderSpread() {
+      const seq = ++state.renderSeq;
+      const { pageW, pageH, bookW, bookH } = getPageMetrics();
+      const baseDpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(4, baseDpr * Math.max(1, state.zoom));
+      const [leftNum, rightNum] = getVisiblePages();
+
+      el.bookFrame.style.width = `${bookW}px`;
+      el.bookFrame.style.height = `${bookH}px`;
+
+      if (state.spreadMode) {
+        el.leftSlot.classList.remove('single');
+        el.rightSlot.classList.remove('hidden-slot');
+        el.spine.style.display = 'block';
+      } else {
+        el.leftSlot.classList.add('single');
+        el.rightSlot.classList.add('hidden-slot');
+        el.spine.style.display = 'none';
+      }
+
+      const lw = Math.max(1, Math.floor(pageW * dpr));
+      const lh = Math.max(1, Math.floor(pageH * dpr));
+      el.leftBase.width = lw;
+      el.leftBase.height = lh;
+      const lCtx = el.leftBase.getContext('2d');
+      lCtx.save();
+      lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      await renderPageBase(lCtx, leftNum, pageW, pageH);
+      lCtx.restore();
+      if (seq !== state.renderSeq) return;
+      renderInkLayer(el.leftInk, leftNum, pageW, pageH, dpr);
+      el.leftPageNum.textContent = leftNum || '';
+
+      if (state.spreadMode) {
+        el.rightBase.width = lw;
+        el.rightBase.height = lh;
+        const rCtx = el.rightBase.getContext('2d');
+        rCtx.save();
+        rCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        await renderPageBase(rCtx, rightNum, pageW, pageH);
+        rCtx.restore();
+        if (seq !== state.renderSeq) return;
+        renderInkLayer(el.rightInk, rightNum, pageW, pageH, dpr);
+        el.rightPageNum.textContent = rightNum || '';
+      }
+
+      el.pageSlider.max = state.totalPages;
+      el.pageSlider.value = state.currentPage;
+      el.pageIndicator.textContent = `${state.currentPage} / ${state.totalPages}`;
+      el.bookTitle.textContent = state.bookTitle;
+      const entry = state.library.find(b => b.id === state.bookId);
+      if (entry) entry.currentPage = state.currentPage;
+      updateBookmarkIcon();
+      applyZoomTransform();
+    }
+
+    function storageKey() {
+      return `foliostudio_v4_${state.bookId}`;
+    }
+
+    async function saveStateLocal() {
+      try {
+        localStorage.setItem(storageKey(), JSON.stringify({
+          currentPage: state.currentPage,
+          themePref: state.themePref,
+          bookmarks: state.bookmarks,
+          strokesByPage: state.strokesByPage
+        }));
+        const entry = state.library.find(b => b.id === state.bookId);
+        if (entry) {
+          entry.currentPage = state.currentPage;
+          await idbPut('books', entry);
+        }
+        el.syncDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+        el.syncText.textContent = 'Guardado';
+      } catch (err) {
+        console.warn('Error al guardar estado local:', err);
+      }
+    }
+
+    function loadStateLocal() {
+      try {
+        const raw = localStorage.getItem(storageKey());
+        if (!raw) return;
+        const data = JSON.parse(raw);
+        if (typeof data.currentPage === 'number') {
+          state.currentPage = Math.max(1, Math.min(state.totalPages, data.currentPage));
+        }
+        if (Array.isArray(data.bookmarks)) state.bookmarks = data.bookmarks;
+        if (data.strokesByPage && typeof data.strokesByPage === 'object') {
+          state.strokesByPage = data.strokesByPage;
+        }
+      } catch (err) {
+        console.warn('Error al cargar estado local:', err);
+      }
+    }
+
+    function scheduleSave() {
+      clearTimeout(state.saveTimer);
+      el.syncDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+      el.syncText.textContent = 'Guardando...';
+      state.saveTimer = setTimeout(() => {
+        if (state.activePointer !== null) {
+          scheduleSave();
+          return;
+        }
+        saveStateLocal();
+      }, 1500);
+    }
+
+    // =========================================================
+    // BIBLIOTECA ESTILO APPLE BOOKS & AUTO-TOC
+    // =========================================================
+    let cachedDemoCover = null;
+    async function generateDemoCover() {
+      if (cachedDemoCover) return cachedDemoCover;
+      const c = document.createElement('canvas');
+      c.width = 320;
+      c.height = 480;
+      await renderPageBase(c.getContext('2d'), 1, 320, 480);
+      cachedDemoCover = c.toDataURL('image/jpeg', 0.86);
+      return cachedDemoCover;
+    }
+
+    async function renderCoverDataUrl(doc) {
+      try {
+        const page = await doc.getPage(1);
+        const vp = page.getViewport({ scale: 0.48 });
+        const c = document.createElement('canvas');
+        c.width = vp.width;
+        c.height = vp.height;
+        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+        return c.toDataURL('image/jpeg', 0.82);
+      } catch (err) {
+        return null;
+      }
+    }
+
+    async function extractPdfToc(doc) {
+      const toc = [];
+      try {
+        const outline = await doc.getOutline();
+        if (outline && outline.length) {
+          for (const item of outline.slice(0, 60)) {
+            let pageNum = 1;
+            if (item.dest) {
+              try {
+                const dest = typeof item.dest === 'string' ? await doc.getDestination(item.dest) : item.dest;
+                if (dest && dest[0]) pageNum = (await doc.getPageIndex(dest[0])) + 1;
+              } catch (_) {}
+            }
+            toc.push({ title: item.title || 'Sección', page: pageNum });
+          }
+        }
+      } catch (_) {}
+
+      if (toc.length > 0) return toc;
+
+      const maxScan = Math.min(20, doc.numPages);
+      for (let i = 1; i <= maxScan; i++) {
+        try {
+          const page = await doc.getPage(i);
+          const content = await page.getTextContent();
+          const fullText = content.items.map(it => it.str).join(' ');
+          if (/(\b[íi]ndice\b|\bcontenido\b|\bcontents\b|\bindex\b)/i.test(fullText)) {
+            const lines = fullText.split(/\s{2,}/).map(s => s.trim()).filter(Boolean);
+            for (const line of lines) {
+              const m = line.match(/^(.{3,55}?)[\s.·_-]+(\d{1,4})$/);
+              if (m) {
+                const p = parseInt(m[2], 10);
+                if (p >= 1 && p <= doc.numPages) toc.push({ title: m[1].trim(), page: p });
+              }
+            }
+            if (toc.length >= 2) return toc;
+          }
+        } catch (_) {}
+      }
+      return [];
+    }
+
+    function openLibraryView() {
+      state.view = 'library';
+      setChromeVisible(false);
+      el.libraryView.classList.remove('hidden');
+      renderLibrary();
+    }
+
+    function openReaderView() {
+      state.view = 'reader';
+      el.libraryView.classList.add('hidden');
+    }
+
+    async function loadPdfBuffer(buffer, title, id) {
+      try {
+        showToast('Cargando PDF...');
+        const copy = buffer.slice(0);
+        const doc = await pdfjsLib.getDocument({ data: copy }).promise;
+        const firstPage = await doc.getPage(1);
+        const vp = firstPage.getViewport({ scale: 1 });
+        const aspect = vp.width / Math.max(1, vp.height);
+        const cover = await renderCoverDataUrl(doc);
+        const toc = await extractPdfToc(doc);
+
+        state.pdfAspect = aspect;
+        state.pdfDoc = doc;
+        state.pdfBuffers[id] = buffer;
+        state.source = 'pdf';
+        state.bookTitle = title;
+        state.bookId = id;
+        state.totalPages = doc.numPages;
+        state.currentPage = 1;
+        state.strokesByPage = {};
+        state.bookmarks = [];
+        state.undoStack = [];
+        state.redoStack = [];
+        state.toc = toc;
+        loadStateLocal();
+
+        let entry = state.library.find(b => b.id === id);
+        if (!entry) {
+          entry = { id, title, source: 'pdf', totalPages: doc.numPages, currentPage: state.currentPage, aspect, coverDataUrl: cover };
+          state.library.unshift(entry);
+        } else {
+          entry.coverDataUrl = cover;
+          entry.totalPages = doc.numPages;
+          entry.aspect = aspect;
+          entry.currentPage = state.currentPage;
+        }
+
+        await idbPut('pdfs', { id, buffer });
+        await idbPut('books', entry);
+
+        el.leftBase.getContext('2d').clearRect(0, 0, el.leftBase.width, el.leftBase.height);
+        el.rightBase.getContext('2d').clearRect(0, 0, el.rightBase.width, el.rightBase.height);
+
+        openReaderView();
+        resetZoom();
+        await renderSpread();
+        renderSidebar();
+        showToast(`PDF guardado (${doc.numPages} págs.)`);
+      } catch (err) {
+        console.error(err);
+        showToast('No se pudo abrir el PDF');
+      }
+    }
+
+    async function openBookFromLibrary(book) {
+      if (book.source === 'pdf') {
+        let buf = state.pdfBuffers[book.id];
+        if (!buf) {
+          const rec = await idbGet('pdfs', book.id);
+          if (rec && rec.buffer) buf = rec.buffer;
+        }
+        if (buf) {
+          await loadPdfBuffer(buf, book.title, book.id);
+          return;
+        }
+        showToast('No se encontró el archivo PDF local');
+        return;
+      }
+      state.source = 'demo';
+      state.pdfDoc = null;
+      state.pdfAspect = null;
+      state.bookId = book.id;
+      state.bookTitle = book.title;
+      state.totalPages = DEMO_PAGES.length;
+      state.toc = DEMO_PAGES.map((p, i) => ({ title: p.chapter, page: i + 1 }));
+      state.currentPage = 1;
+      state.strokesByPage = {};
+      state.bookmarks = [];
+      state.undoStack = [];
+      state.redoStack = [];
+      loadStateLocal();
+      openReaderView();
+      resetZoom();
+      await renderSpread();
+      renderSidebar();
+    }
+
+    // =========================================================
+    // CAPA DE TINTA (PLUMA CALIGRÁFICA, PRESIÓN Y VELOCIDAD)
+    // =========================================================
+    function drawStroke(ctx, stroke, width, height) {
+      if (!stroke || !stroke.points || stroke.points.length < 2) return;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (stroke.tool === 'eraser') {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.strokeStyle = 'rgba(0,0,0,1)';
+      } else if (stroke.tool === 'highlighter') {
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.globalAlpha = 0.34;
+        ctx.strokeStyle = stroke.color || '#f5c400';
+      } else {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = stroke.color || '#101820';
+      }
+
+      const pts = stroke.points;
+      if (stroke.tool === 'calligraphy' || stroke.tool === 'pen') {
+        for (let i = 1; i < pts.length; i++) {
+          const p0 = pts[i - 1];
+          const p1 = pts[i];
+          const prevMidX = i === 1 ? p0.x * width : ((pts[i - 2].x + p0.x) * 0.5) * width;
+          const prevMidY = i === 1 ? p0.y * height : ((pts[i - 2].y + p0.y) * 0.5) * height;
+          const midX = ((p0.x + p1.x) * 0.5) * width;
+          const midY = ((p0.y + p1.y) * 0.5) * height;
+          ctx.beginPath();
+          ctx.lineWidth = Math.max(0.65, p1.w || stroke.size || 4);
+          ctx.moveTo(prevMidX, prevMidY);
+          ctx.quadraticCurveTo(p0.x * width, p0.y * height, midX, midY);
+          ctx.stroke();
+        }
+        const last = pts[pts.length - 1];
+        const prev = pts[pts.length - 2];
+        ctx.beginPath();
+        ctx.lineWidth = Math.max(0.65, last.w || stroke.size || 4);
+        ctx.moveTo(((prev.x + last.x) * 0.5) * width, ((prev.y + last.y) * 0.5) * height);
+        ctx.lineTo(last.x * width, last.y * height);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.lineWidth = stroke.tool === 'highlighter' ? (stroke.size || 4) * 3.5 : (stroke.size || 4) * 4;
+        ctx.moveTo(pts[0].x * width, pts[0].y * height);
+        for (let i = 1; i < pts.length - 1; i++) {
+          const midX = ((pts[i].x + pts[i + 1].x) * 0.5) * width;
+          const midY = ((pts[i].y + pts[i + 1].y) * 0.5) * height;
+          ctx.quadraticCurveTo(pts[i].x * width, pts[i].y * height, midX, midY);
+        }
+        const last = pts[pts.length - 1];
+        ctx.lineTo(last.x * width, last.y * height);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function renderInkLayer(canvas, pageNum, width, height, dpr) {
+      if (!canvas) return;
+      const w = Math.max(1, Math.floor(width * dpr));
+      const h = Math.max(1, Math.floor(height * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      if (!pageNum || !state.strokesByPage[pageNum]) return;
+      for (const s of state.strokesByPage[pageNum]) drawStroke(ctx, s, width, height);
+    }
+
+    function drawLatestSegment(ctx, stroke, width, height) {
+      if (!ctx || !stroke || !stroke.points || stroke.points.length < 2) return;
+      const pts = stroke.points;
+      const i = pts.length - 1;
+      const p0 = pts[i - 1];
+      const p1 = pts[i];
+      const prevMidX = i === 1 ? p0.x * width : ((pts[i - 2].x + p0.x) * 0.5) * width;
+      const prevMidY = i === 1 ? p0.y * height : ((pts[i - 2].y + p0.y) * 0.5) * height;
+      const midX = ((p0.x + p1.x) * 0.5) * width;
+      const midY = ((p0.y + p1.y) * 0.5) * height;
+      if (stroke.tool === 'calligraphy' || stroke.tool === 'pen') {
+        ctx.lineWidth = Math.max(0.65, p1.w || stroke.size || 4);
+      }
+      ctx.beginPath();
+      ctx.moveTo(prevMidX, prevMidY);
+      ctx.quadraticCurveTo(p0.x * width, p0.y * height, midX, midY);
+      ctx.stroke();
+    }
+
+    function attachInkCanvasEvents(canvas, slotIndex) {
+      let cachedRect = null;
+      let cachedCtx = null;
+
+      canvas.addEventListener('touchstart', (e) => {
+        if (state.interactionMode === 'draw' && !colorFan.open) e.preventDefault();
+      }, { passive: false });
+      canvas.addEventListener('touchmove', (e) => {
+        if (state.interactionMode === 'draw' && !colorFan.open) e.preventDefault();
+      }, { passive: false });
+
+      const getPageNum = () => {
+        const [leftNum, rightNum] = getVisiblePages();
+        return slotIndex === 0 ? leftNum : rightNum;
+      };
+
+      const getPos = (e) => {
+        const rect = cachedRect || canvas.getBoundingClientRect();
+        return {
+          x: (e.clientX - rect.left) / rect.width,
+          y: (e.clientY - rect.top) / rect.height,
+          t: performance.now(),
+          p: e.pressure && e.pressure > 0 ? e.pressure : 0.5
+        };
+      };
+
+      const setupLiveCtx = (stroke) => {
+        const ctx = canvas.getContext('2d');
+        const scaleX = canvas.width / cachedRect.width;
+        const scaleY = canvas.height / cachedRect.height;
+        ctx.save();
+        ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        if (stroke.tool === 'eraser') {
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.strokeStyle = 'rgba(0,0,0,1)';
+          ctx.lineWidth = (stroke.size || 4) * 4;
+        } else if (stroke.tool === 'highlighter') {
+          ctx.globalCompositeOperation = 'multiply';
+          ctx.globalAlpha = 0.34;
+          ctx.strokeStyle = stroke.color || '#f5c400';
+          ctx.lineWidth = (stroke.size || 4) * 3.5;
+        } else {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = stroke.color || '#101820';
+          ctx.lineWidth = stroke.size || 4;
+        }
+        return ctx;
+      };
+
+      canvas.addEventListener('pointerenter', () => { cachedRect = canvas.getBoundingClientRect(); });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (state.interactionMode !== 'draw' || colorFan.open) return;
+        // Evitar que un toque accidental interrumpa un trazo ya iniciado (palm rejection básico)
+        if (state.activePointer !== null && state.activePointer !== e.pointerId) return;
+        const pageNum = getPageNum();
+        if (!pageNum) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        clearTimeout(state.saveTimer);
+        cachedRect = canvas.getBoundingClientRect();
+        if (!cachedRect || cachedRect.width === 0) return;
+
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+
+        const pt = getPos(e);
+        const startW = state.size * (0.65 + pt.p * 0.9);
+        state.lastWidth = startW;
+        pt.w = startW;
+
+        state.activePointer = e.pointerId;
+        state.currentStroke = { tool: state.tool, color: state.color, size: state.size, points: [pt] };
+
+        if (!state.strokesByPage[pageNum]) state.strokesByPage[pageNum] = [];
+        state.strokesByPage[pageNum].push(state.currentStroke);
+        state.undoStack.push({ pageNum, stroke: state.currentStroke });
+        state.redoStack = [];
+        cachedCtx = setupLiveCtx(state.currentStroke);
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (state.activePointer !== e.pointerId || !state.currentStroke || !cachedCtx) return;
+        e.preventDefault();
+
+        const width = cachedRect.width;
+        const height = cachedRect.height;
+        const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+        const sFactor = Math.max(0, Math.min(0.4, (state.smooth / 100) * 0.35));
+
+        for (const ev of events) {
+          const pt = getPos(ev);
+          const prev = state.currentStroke.points[state.currentStroke.points.length - 1];
+          const rawDist = Math.hypot((pt.x - prev.x) * width, (pt.y - prev.y) * height);
+          if (rawDist < 0.45) continue;
+
+          if (sFactor > 0) {
+            pt.x = prev.x * sFactor + pt.x * (1 - sFactor);
+            pt.y = prev.y * sFactor + pt.y * (1 - sFactor);
+          }
+
+          const dt = Math.max(1, pt.t - prev.t);
+          const speed = rawDist / dt;
+          let targetW = state.size;
+          if (state.tool === 'calligraphy') {
+            const speedFactor = Math.max(0.28, Math.min(1.55, 1.42 - speed * 0.42));
+            targetW = state.size * (0.45 + pt.p * 1.1) * speedFactor;
+          } else if (state.tool === 'pen') {
+            targetW = state.size * (0.3 + pt.p * 1.4);
+          }
+          pt.w = state.lastWidth * 0.62 + targetW * 0.38;
+          state.lastWidth = pt.w;
+
+          state.currentStroke.points.push(pt);
+          drawLatestSegment(cachedCtx, state.currentStroke, width, height);
+        }
+      });
+
+      const endDraw = (e) => {
+        if (state.activePointer !== e.pointerId) return;
+        if (state.currentStroke && state.currentStroke.points.length >= 2 && cachedCtx && cachedRect) {
+          drawLatestSegment(cachedCtx, state.currentStroke, cachedRect.width, cachedRect.height);
+        }
+        if (cachedCtx) {
+          cachedCtx.restore();
+          cachedCtx = null;
+        }
+        try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+        state.activePointer = null;
+        state.currentStroke = null;
+        scheduleSave();
+      };
+
+      canvas.addEventListener('pointerup', endDraw);
+      canvas.addEventListener('pointercancel', endDraw);
+    }
+
+    attachInkCanvasEvents(el.leftInk, 0);
+    attachInkCanvasEvents(el.rightInk, 1);
+
+    // =========================================================
+    // DOBLEZ DIAGONAL Y RECTO 2D ANCLADO AL LOMO CENTRAL
+    // =========================================================
+    const curl = {
+      active: false,
+      starting: false,
+      animating: false,
+      direction: 'next',
+      pageW: 0,
+      pageH: 0,
+      ox: 0,
+      oy: 0,
+      grabCorner: { x: 0, y: 0 },
+      pointer: { x: 0, y: 0 },
+      currentSnap: null,
+      backSnap: null,
+      underSnap: null
+    };
+
+    async function bakePageCanvas(pageNum, width, height) {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const off = document.createElement('canvas');
+      off.width = Math.max(1, Math.floor(width * dpr));
+      off.height = Math.max(1, Math.floor(height * dpr));
+      const ctx = off.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      await renderPageBase(ctx, pageNum, width, height);
+      if (pageNum && state.strokesByPage[pageNum]) {
+        for (const s of state.strokesByPage[pageNum]) drawStroke(ctx, s, width, height);
+      }
+      return off;
+    }
+
+    function clipPolygonByLine(poly, mx, my, nx, ny, keepNegative) {
+      const out = [];
+      const n = poly.length;
+      if (n === 0) return out;
+      const dist = (pt) => (pt.x - mx) * nx + (pt.y - my) * ny;
+      const inside = (d) => keepNegative ? d <= 0.0001 : d >= -0.0001;
+      for (let i = 0; i < n; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % n];
+        const da = dist(a);
+        const db = dist(b);
+        const inA = inside(da);
+        const inB = inside(db);
+        if (inA && inB) out.push(b);
+        else if (inA && !inB) {
+          const t = da / (da - db);
+          out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+        } else if (!inA && inB) {
+          const t = da / (da - db);
+          out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+          out.push(b);
+        }
+      }
+      return out;
+    }
+
+    function reflectPoint(pt, mx, my, nx, ny) {
+      const d = (pt.x - mx) * nx + (pt.y - my) * ny;
+      return { x: pt.x - 2 * d * nx, y: pt.y - 2 * d * ny };
+    }
+
+    function drawPolygonPath(ctx, poly) {
+      if (poly.length < 3) return;
+      ctx.beginPath();
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+      ctx.closePath();
+    }
+
+    function drawDiagonalCurlFrame() {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const canvas = el.curlCanvas;
+      const bw = Math.floor(vw * dpr);
+      const bh = Math.floor(vh * dpr);
+      if (canvas.width !== bw || canvas.height !== bh) {
+        canvas.width = bw;
+        canvas.height = bh;
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, vw, vh);
+
+      const w = curl.pageW;
+      const h = curl.pageH;
+      const ox = curl.ox;
+      const oy = curl.oy;
+
+      // 1) Página real siguiente/anterior debajo desde el primer píxel
+      if (curl.underSnap) {
+        ctx.drawImage(curl.underSnap, ox, oy, w, h);
+      }
+
+      // 2) Sombra del lomo central DEBAJO de la hoja que se está doblando
+      if (state.spreadMode) {
+        const { offsetX, offsetY, bookW, bookH } = getPageMetrics();
+        const spineCenter = offsetX + bookW * 0.5;
+        const spineHalfW = 14;
+        const spineGrad = ctx.createLinearGradient(spineCenter - spineHalfW, 0, spineCenter + spineHalfW, 0);
+        const spineColor = state.theme === 'dark'
+          ? 'rgba(0, 0, 0, 0.55)'
+          : state.theme === 'sepia'
+            ? 'rgba(59, 47, 33, 0.22)'
+            : 'rgba(0, 0, 0, 0.16)';
+        spineGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        spineGrad.addColorStop(0.48, spineColor);
+        spineGrad.addColorStop(0.52, 'rgba(0, 0, 0, 0.04)');
+        spineGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+        ctx.save();
+        ctx.fillStyle = spineGrad;
+        ctx.fillRect(spineCenter - spineHalfW, offsetY, spineHalfW * 2, bookH);
+        ctx.restore();
+      }
+
+      // 3) Doblez diagonal 2D de doble cara con sombreado suave (por encima del lomo)
+      const g = curl.grabCorner;
+      let px = curl.pointer.x;
+      let py = curl.pointer.y;
+
+      // Anclaje doble al lomo central para que la hoja nunca se despegue
+      const liveRect = getLiveBookRect();
+      const spineX = curl.direction === 'next' ? ox : ox + w;
+      const clampToAnchor = (ax, ay, radius) => {
+        const vx = px - ax;
+        const vy = py - ay;
+        const d = Math.hypot(vx, vy);
+        if (d > radius && d > 0) {
+          px = ax + (vx / d) * radius;
+          py = ay + (vy / d) * radius;
+        }
+      };
+      clampToAnchor(spineX, liveRect.offsetY, Math.hypot(g.x - spineX, g.y - liveRect.offsetY));
+      clampToAnchor(spineX, liveRect.offsetY + liveRect.pageH, Math.hypot(g.x - spineX, g.y - (liveRect.offsetY + liveRect.pageH)));
+
+      const dx = px - g.x;
+      const dy = py - g.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist < 1) {
+        if (curl.currentSnap) ctx.drawImage(curl.currentSnap, ox, oy, w, h);
+        return;
+      }
+
+      // Intensidad suave del efecto revista (entra y sale sin saltos)
+      const progress = Math.min(1, dist / (w * 1.45));
+      const fade = Math.sin(progress * Math.PI);
+
+      // Punto medio y normal del eje de doblez (mediatriz)
+      const mx = (g.x + px) * 0.5;
+      const my = (g.y + py) * 0.5;
+      const nx = dx / dist;
+      const ny = dy / dist;
+
+      const poly = [
+        { x: ox, y: oy },
+        { x: ox + w, y: oy },
+        { x: ox + w, y: oy + h },
+        { x: ox, y: oy + h }
+      ];
+
+      const keepPoly = clipPolygonByLine(poly, mx, my, nx, ny, false);
+      const foldPoly = clipPolygonByLine(poly, mx, my, nx, ny, true);
+      const flapPoly = foldPoly.map(pt => reflectPoint(pt, mx, my, nx, ny));
+
+      // Dibujar parte plana de la hoja actual
+      if (keepPoly.length >= 3 && curl.currentSnap) {
+        ctx.save();
+        drawPolygonPath(ctx, keepPoly);
+        ctx.clip();
+        ctx.drawImage(curl.currentSnap, ox, oy, w, h);
+        ctx.restore();
+      }
+
+      // Sombra proyectada sutil sobre la página fija de abajo
+      if (fade > 0.01) {
+        const dropGrad = ctx.createLinearGradient(mx, my, mx + nx * 48, my + ny * 48);
+        dropGrad.addColorStop(0, `rgba(0, 0, 0, ${0.14 * fade})`);
+        dropGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.save();
+        ctx.fillStyle = dropGrad;
+        ctx.fillRect(ox, oy, w, h);
+        ctx.restore();
+      }
+
+      // Dibujar solapa trasera doblada (sin inversión espejo)
+      if (flapPoly.length >= 3) {
+        ctx.save();
+        ctx.shadowColor = `rgba(0, 0, 0, ${0.16 * fade})`;
+        ctx.shadowBlur = 18 * fade;
+        drawPolygonPath(ctx, flapPoly);
+        ctx.fillStyle = getThemeColors().bg;
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        drawPolygonPath(ctx, flapPoly);
+        ctx.clip();
+
+        const tx = 2 * (mx * nx + my * ny);
+        ctx.transform(
+          1 - 2 * nx * nx, -2 * nx * ny,
+          -2 * nx * ny, 1 - 2 * ny * ny,
+          tx * nx, tx * ny
+        );
+
+        if (curl.backSnap) {
+          ctx.save();
+          ctx.translate(ox + w, oy);
+          ctx.scale(-1, 1);
+          ctx.drawImage(curl.backSnap, 0, 0, w, h);
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Reflejo especular cilíndrico de revista (simula la curvatura del papel)
+        if (fade > 0.01) {
+          ctx.save();
+          drawPolygonPath(ctx, flapPoly);
+          ctx.clip();
+          const specGrad = ctx.createLinearGradient(mx, my, mx - nx * 130, my - ny * 130);
+          specGrad.addColorStop(0, `rgba(255, 255, 255, ${0.42 * fade})`);
+          specGrad.addColorStop(0.18, `rgba(0, 0, 0, ${0.12 * fade})`);
+          specGrad.addColorStop(0.45, `rgba(255, 255, 255, ${0.26 * fade})`);
+          specGrad.addColorStop(0.8, `rgba(255, 255, 255, ${0.06 * fade})`);
+          specGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = specGrad;
+          ctx.fillRect(ox - w, oy - h, w * 3, h * 3);
+          ctx.restore();
+        }
+
+        // Borde sutil del papel doblado
+        ctx.save();
+        drawPolygonPath(ctx, flapPoly);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    async function startDiagonalCurl(direction, startX, startY) {
+      if (state.zoom > 1.01 || curl.active || curl.starting || curl.animating) return false;
+
+      const step = state.spreadMode ? 2 : 1;
+      const targetPage = direction === 'next'
+        ? Math.min(state.totalPages, state.currentPage + step)
+        : Math.max(1, state.currentPage - step);
+      if (targetPage === state.currentPage) return false;
+
+      curl.starting = true;
+      try {
+        const { pageW, pageH, offsetX, offsetY } = getPageMetrics();
+        const [leftNum, rightNum] = getVisiblePages();
+        const ox = state.spreadMode && direction === 'next' ? offsetX + pageW : offsetX;
+        const oy = offsetY;
+
+        let curPageNum;
+        let backPageNum;
+        let underPageNum;
+        if (state.spreadMode) {
+          if (direction === 'next') {
+            curPageNum = rightNum;
+            backPageNum = rightNum && rightNum + 1 <= state.totalPages ? rightNum + 1 : null;
+            underPageNum = rightNum && rightNum + 2 <= state.totalPages ? rightNum + 2 : null;
+          } else {
+            curPageNum = leftNum;
+            backPageNum = leftNum && leftNum - 1 >= 1 ? leftNum - 1 : null;
+            underPageNum = leftNum && leftNum - 2 >= 1 ? leftNum - 2 : null;
+          }
+        } else {
+          curPageNum = state.currentPage;
+          backPageNum = curPageNum;
+          underPageNum = targetPage;
+        }
+
+        const relY = (startY - oy) / pageH;
+        let cornerY = startY;
+        if (relY < 0.34) cornerY = oy;
+        else if (relY > 0.66) cornerY = oy + pageH;
+
+        const cornerX = direction === 'next' ? ox + pageW : ox;
+
+        const [curSnap, backSnap, underSnap] = await Promise.all([
+          bakePageCanvas(curPageNum, pageW, pageH),
+          bakePageCanvas(backPageNum, pageW, pageH),
+          bakePageCanvas(underPageNum, pageW, pageH)
+        ]);
+
+        curl.direction = direction;
+        curl.pageW = pageW;
+        curl.pageH = pageH;
+        curl.ox = ox;
+        curl.oy = oy;
+        curl.grabCorner = { x: cornerX, y: cornerY };
+        curl.pointer = { x: startX, y: startY };
+        curl.currentSnap = curSnap;
+        curl.backSnap = backSnap;
+        curl.underSnap = underSnap;
+
+        setChromeVisible(false);
+        el.spine.style.opacity = '0';
+        el.curlCanvas.style.display = 'block';
+        curl.active = true;
+        drawDiagonalCurlFrame();
+        return true;
+      } finally {
+        curl.starting = false;
+      }
+    }
+
+    function finishCurl(commit) {
+      if (!curl.active) return;
+      curl.active = false;
+      curl.animating = true;
+      const startP = { ...curl.pointer };
+      const spineX = curl.direction === 'next' ? curl.ox : curl.ox + curl.pageW;
+      const targetP = commit
+        ? {
+            x: curl.direction === 'next' ? spineX - curl.pageW * 0.92 : spineX + curl.pageW * 0.92,
+            y: curl.grabCorner.y
+          }
+        : { ...curl.grabCorner };
+
+      const duration = 260;
+      const t0 = performance.now();
+
+      async function step(now) {
+        const ratio = Math.min(1, (now - t0) / duration);
+        const ease = 1 - Math.pow(1 - ratio, 3);
+        curl.pointer = {
+          x: startP.x + (targetP.x - startP.x) * ease,
+          y: startP.y + (targetP.y - startP.y) * ease
+        };
+        drawDiagonalCurlFrame();
+
+        if (ratio < 1) {
+          requestAnimationFrame(step);
+        } else {
+          if (commit) {
+            const inc = state.spreadMode ? 2 : 1;
+            state.currentPage = curl.direction === 'next'
+              ? Math.min(state.totalPages, state.currentPage + inc)
+              : Math.max(1, state.currentPage - inc);
+            scheduleSave();
+          }
+          // Renderiza el destino debajo antes de ocultar curlCanvas para evitar parpadeo
+          await renderSpread();
+          curl.animating = false;
+          el.curlCanvas.style.display = 'none';
+          el.spine.style.opacity = '1';
+          // Liberar memoria de snapshots en iPad Safari
+          curl.currentSnap = null;
+          curl.backSnap = null;
+          curl.underSnap = null;
+        }
+      }
+      requestAnimationFrame(step);
+    }
+
+    async function autoTurnPage(direction) {
+      if (curl.active || curl.starting || curl.animating) return;
+      if (state.zoom > 1.01) {
+        showToast('Restablece el zoom para pasar de página');
+        return;
+      }
+      const { offsetX, offsetY, bookW, pageH } = getPageMetrics();
+      const ok = await startDiagonalCurl(
+        direction,
+        direction === 'next' ? offsetX + bookW - 24 : offsetX + 24,
+        offsetY + pageH * 0.86
+      );
+      if (ok) finishCurl(true);
+    }
+
+    const activeTouchPoints = new Map();
+    let pinchStart = null;
+    let panStart = null;
+    let stagePointer = null;
+
+    el.stage.addEventListener('wheel', (e) => {
+      if (colorFan.open || state.view === 'library') return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      zoomAtPoint(state.zoom * factor, e.clientX, e.clientY);
+    }, { passive: false });
+
+    el.stage.addEventListener('pointerdown', (e) => {
+      if (state.view === 'library' || state.interactionMode === 'draw' || curl.animating || colorFan.open) return;
+      if (e.target.closest('button, input, label, aside')) return;
+
+      activeTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouchPoints.size === 2) {
+        const pts = Array.from(activeTouchPoints.values());
+        pinchStart = { dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y), zoom: state.zoom };
+        stagePointer = null;
+        panStart = null;
+        return;
+      }
+
+      if (state.zoom > 1.01) {
+        panStart = { id: e.pointerId, startX: e.clientX, startY: e.clientY, originX: state.panX, originY: state.panY, moved: false };
+        return;
+      }
+
+      stagePointer = { id: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false, curlStarted: false };
+    });
+
+    el.stage.addEventListener('pointermove', async (e) => {
+      if (activeTouchPoints.has(e.pointerId)) activeTouchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activeTouchPoints.size === 2 && pinchStart) {
+        const pts = Array.from(activeTouchPoints.values());
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const midX = (pts[0].x + pts[1].x) * 0.5;
+        const midY = (pts[0].y + pts[1].y) * 0.5;
+        if (pinchStart.dist > 10) zoomAtPoint(pinchStart.zoom * (dist / pinchStart.dist), midX, midY);
+        return;
+      }
+
+      if (panStart && panStart.id === e.pointerId) {
+        const dx = e.clientX - panStart.startX;
+        const dy = e.clientY - panStart.startY;
+        if (Math.hypot(dx, dy) > 4) panStart.moved = true;
+        state.panX = panStart.originX + dx;
+        state.panY = panStart.originY + dy;
+        applyZoomTransform();
+        return;
+      }
+
+      if (!stagePointer || stagePointer.id !== e.pointerId) return;
+      const activeP = stagePointer;
+      const dx = e.clientX - activeP.startX;
+      const dy = e.clientY - activeP.startY;
+      if (!activeP.moved && Math.hypot(dx, dy) > 8) {
+        activeP.moved = true;
+        const dir = dx < 0 ? 'next' : 'prev';
+        const started = await startDiagonalCurl(dir, e.clientX, e.clientY);
+        if (started && stagePointer === activeP) {
+          activeP.curlStarted = true;
+        }
+      }
+      if (stagePointer === activeP && activeP.curlStarted && curl.active) {
+        curl.pointer = { x: e.clientX, y: e.clientY };
+        drawDiagonalCurlFrame();
+      }
+    });
+
+    const endStagePointer = (e) => {
+      activeTouchPoints.delete(e.pointerId);
+      if (activeTouchPoints.size < 2) pinchStart = null;
+
+      if (panStart && panStart.id === e.pointerId) {
+        const wasMoved = panStart.moved;
+        panStart = null;
+        if (!wasMoved) setChromeVisible(!state.chromeVisible);
+        return;
+      }
+
+      if (!stagePointer || stagePointer.id !== e.pointerId) return;
+      const p = stagePointer;
+      stagePointer = null;
+
+      if (p.curlStarted && curl.active) {
+        const dist = Math.hypot(curl.grabCorner.x - curl.pointer.x, curl.grabCorner.y - curl.pointer.y);
+        finishCurl(dist > curl.pageW * 0.28);
+        return;
+      }
+
+      if (!p.moved) {
+        const relX = e.clientX / window.innerWidth;
+        if (relX < 0.2) autoTurnPage('prev');
+        else if (relX > 0.8) autoTurnPage('next');
+        else setChromeVisible(!state.chromeVisible);
+      }
+    };
+    el.stage.addEventListener('pointerup', endStagePointer);
+    el.stage.addEventListener('pointercancel', endStagePointer);
+    el.zoomResetPill.addEventListener('click', resetZoom);
+
+    // =========================================================
+    // ABANICO RADIAL GIRATORIO COPIC (CONCEPTS)
+    // =========================================================
+    const colorFan = { open: false, rotation: -Math.PI / 2, dragging: false, lastAngle: 0, movedDist: 0, openProgress: 0, animFrame: null };
+    const FAN_LAYOUT = { fluoIn: 96, fluoOut: 111, neutIn: 114, neutOut: 129, baseR: 132, ringStep: 15.5 };
+
+    function easeOutBack(t) {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    }
+
+    function animateColorFanTo(target, onDone) {
+      cancelAnimationFrame(colorFan.animFrame);
+      const start = colorFan.openProgress;
+      const t0 = performance.now();
+      const duration = target > start ? 340 : 200;
+      function step(now) {
+        const raw = Math.min(1, (now - t0) / duration);
+        const eased = target > start ? easeOutBack(raw) : (1 - Math.pow(1 - raw, 3));
+        colorFan.openProgress = start + (target - start) * eased;
+        drawColorFan();
+        if (raw < 1) colorFan.animFrame = requestAnimationFrame(step);
+        else {
+          colorFan.openProgress = target;
+          drawColorFan();
+          if (onDone) onDone();
+        }
+      }
+      colorFan.animFrame = requestAnimationFrame(step);
+    }
+
+    function getWheelCenter() {
+      const wheelEl = document.getElementById('conceptsWheel');
+      if (wheelEl) {
+        const rect = wheelEl.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) return { cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2 };
+      }
+      return { cx: window.innerWidth - 102, cy: 138 };
+    }
+
+    function drawWedge(ctx, cx, cy, rIn, rOut, a0, a1, hex, label, darkText) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOut, a0, a1);
+      ctx.arc(cx, cy, rIn, a1, a0, true);
+      ctx.closePath();
+      ctx.fillStyle = hex;
+      ctx.fill();
+      if (state.color.toLowerCase() === hex.toLowerCase()) {
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+      const midA = (a0 + a1) * 0.5;
+      const midR = (rIn + rOut) * 0.5;
+      ctx.translate(cx + Math.cos(midA) * midR, cy + Math.sin(midA) * midR);
+      ctx.rotate(midA + Math.PI / 2);
+      ctx.fillStyle = darkText ? 'rgba(0,0,0,0.82)' : 'rgba(255,255,255,0.95)';
+      ctx.font = '700 6.5px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 0, 0);
+      ctx.restore();
+    }
+
+    function drawColorFan() {
+      const canvas = el.colorFanCanvas;
+      if (!canvas) return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const bw = Math.floor(vw * dpr);
+      const bh = Math.floor(vh * dpr);
+      if (canvas.width !== bw || canvas.height !== bh) {
+        canvas.width = bw;
+        canvas.height = bh;
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, vw, vh);
+
+      const { cx, cy } = getWheelCenter();
+      const gap = 0.008;
+      const p = Math.max(0.01, colorFan.openProgress);
+      const scaleR = (r) => 28 + (r - 28) * p;
+      ctx.globalAlpha = Math.max(0, Math.min(1, p * 1.15));
+
+      const fluoSlice = (Math.PI * 2) / FLUORESCENT_RING.length;
+      FLUORESCENT_RING.forEach((item, i) => {
+        drawWedge(ctx, cx, cy, scaleR(FAN_LAYOUT.fluoIn), scaleR(FAN_LAYOUT.fluoOut), colorFan.rotation + i * fluoSlice + gap, colorFan.rotation + (i + 1) * fluoSlice - gap, item.hex, item.code, i >= 2 && i <= 6);
+      });
+
+      const neutSlice = (Math.PI * 2) / NEUTRAL_RING.length;
+      NEUTRAL_RING.forEach((item, i) => {
+        drawWedge(ctx, cx, cy, scaleR(FAN_LAYOUT.neutIn), scaleR(FAN_LAYOUT.neutOut), colorFan.rotation + i * neutSlice + gap * 0.5, colorFan.rotation + (i + 1) * neutSlice - gap * 0.5, item.hex, item.code, i <= 4 || i >= 18);
+      });
+
+      const slice = (Math.PI * 2) / COLOR_WHEEL_FAMILIES.length;
+      COLOR_WHEEL_FAMILIES.forEach((fam, fIdx) => {
+        const startA = colorFan.rotation + fIdx * slice;
+        const endA = startA + slice;
+        fam.shades.forEach((item, sIdx) => {
+          const rIn = scaleR(FAN_LAYOUT.baseR + sIdx * FAN_LAYOUT.ringStep);
+          const rOut = scaleR(FAN_LAYOUT.baseR + sIdx * FAN_LAYOUT.ringStep + FAN_LAYOUT.ringStep - 1.1);
+          drawWedge(ctx, cx, cy, rIn, rOut, startA + gap, endA - gap, item.h, item.c, sIdx >= 3);
+        });
+      });
+
+      ctx.globalAlpha = 1;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, scaleR(FAN_LAYOUT.fluoIn - 4), 0, Math.PI * 2);
+      ctx.strokeStyle = state.theme === 'dark' ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.08)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function pickColorFromFan(clientX, clientY) {
+      const { cx, cy } = getWheelCenter();
+      const dx = clientX - cx;
+      const dy = clientY - cy;
+      const r = Math.hypot(dx, dy);
+      let angle = Math.atan2(dy, dx) - colorFan.rotation;
+      angle = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+
+      if (r >= FAN_LAYOUT.fluoIn && r <= FAN_LAYOUT.fluoOut) {
+        const item = FLUORESCENT_RING[Math.floor(angle / ((Math.PI * 2) / FLUORESCENT_RING.length))];
+        return item ? { hex: item.hex, label: item.code } : null;
+      }
+      if (r >= FAN_LAYOUT.neutIn && r <= FAN_LAYOUT.neutOut) {
+        const item = NEUTRAL_RING[Math.floor(angle / ((Math.PI * 2) / NEUTRAL_RING.length))];
+        return item ? { hex: item.hex, label: item.code } : null;
+      }
+      if (r >= FAN_LAYOUT.baseR) {
+        const sIdx = Math.floor((r - FAN_LAYOUT.baseR) / FAN_LAYOUT.ringStep);
+        const fam = COLOR_WHEEL_FAMILIES[Math.floor(angle / ((Math.PI * 2) / COLOR_WHEEL_FAMILIES.length))];
+        if (!fam || sIdx < 0 || sIdx >= fam.shades.length) return null;
+        return { hex: fam.shades[sIdx].h, label: fam.shades[sIdx].c };
+      }
+      return null;
+    }
+
+    function applySelectedColor(hex, label) {
+      state.color = hex;
+      state.colorLabel = label;
+      el.btnWheelColor.style.backgroundColor = hex;
+      el.activeColorDot.style.backgroundColor = hex;
+      el.activeColorText.textContent = label;
+      state.recentColors = [
+        { hex, label },
+        ...state.recentColors.filter(c => c.hex.toLowerCase() !== hex.toLowerCase())
+      ].slice(0, 6);
+      renderRecentColors();
+      if (colorFan.open) drawColorFan();
+    }
+
+    function renderRecentColors() {
+      if (!el.recentColorsBar) return;
+      el.recentColorsBar.innerHTML = state.recentColors.map(c => `
+        <button data-recent-hex="${escapeHtml(c.hex)}" data-recent-label="${escapeHtml(c.label)}" class="w-5 h-5 rounded-full border border-white/80 shadow-sm hover:scale-110 transition ${state.color.toLowerCase() === c.hex.toLowerCase() ? 'ring-2 ring-blue-500' : ''}" style="background-color:${escapeHtml(c.hex)};" title="${escapeHtml(c.label)}"></button>
+      `).join('');
+      el.recentColorsBar.querySelectorAll('[data-recent-hex]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          applySelectedColor(btn.dataset.recentHex, btn.dataset.recentLabel);
+          showToast(`Color ${btn.dataset.recentLabel}`);
+        });
+      });
+    }
+
+    function setTheme(pref, save = true) {
+      state.themePref = pref;
+      const resolved = pref === 'auto'
+        ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        : pref;
+      state.theme = resolved;
+      el.body.setAttribute('data-theme', resolved);
+
+      if (el.themeColorMeta) {
+        const metaColors = { light: '#f5f5f7', sepia: '#efe5cf', dark: '#000000' };
+        el.themeColorMeta.setAttribute('content', metaColors[resolved] || '#000000');
+      }
+
+      if (save) {
+        try { localStorage.setItem(THEME_STORAGE_KEY, pref); } catch (_) {}
+        if (state.view === 'reader') renderSpread();
+        scheduleSave();
+      }
+    }
+
+    if (window.matchMedia) {
+      const mql = window.matchMedia('(prefers-color-scheme: dark)');
+      const onSchemeChange = () => {
+        if (state.themePref === 'auto') setTheme('auto', false);
+        if (state.view === 'reader') renderSpread();
+      };
+      if (typeof mql.addEventListener === 'function') mql.addEventListener('change', onSchemeChange);
+      else if (typeof mql.addListener === 'function') mql.addListener(onSchemeChange);
+    }
+
+    function setChromeVisible(visible) {
+      state.chromeVisible = visible;
+      if (visible) {
+        el.topChrome.classList.remove('chrome-hidden-top');
+        el.bottomChrome.classList.remove('chrome-hidden-bottom');
+      } else {
+        el.topChrome.classList.add('chrome-hidden-top');
+        el.bottomChrome.classList.add('chrome-hidden-bottom');
+        el.themeDropdown.classList.add('hidden');
+      }
+    }
+
+    function updateBookmarkIcon() {
+      if (!el.btnBookmark) return;
+      const marked = state.bookmarks.includes(state.currentPage);
+      el.btnBookmark.classList.toggle('text-blue-600', marked);
+      const svg = el.btnBookmark.querySelector('svg');
+      if (svg) svg.setAttribute('fill', marked ? 'currentColor' : 'none');
+    }
+
+    function openColorFan() {
+      colorFan.open = true;
+      el.colorFanCanvas.style.display = 'block';
+      el.activeColorBadge.classList.remove('hidden');
+      el.activeColorDot.style.backgroundColor = state.color;
+      el.activeColorText.textContent = state.colorLabel;
+      animateColorFanTo(1);
+    }
+
+    function closeColorFan() {
+      if (!colorFan.open) return;
+      el.activeColorBadge.classList.add('hidden');
+      animateColorFanTo(0, () => {
+        colorFan.open = false;
+        el.colorFanCanvas.style.display = 'none';
+      });
+    }
+
+    function setInteractionMode(mode) {
+      state.interactionMode = mode;
+      const isDraw = mode === 'draw';
+      el.leftInk.classList.toggle('mode-draw', isDraw);
+      el.leftInk.classList.toggle('mode-read', !isDraw);
+      el.rightInk.classList.toggle('mode-draw', isDraw);
+      el.rightInk.classList.toggle('mode-read', !isDraw);
+
+      if (isDraw) {
+        setChromeVisible(false);
+        el.drawToolbar.classList.remove('hidden');
+        renderRecentColors();
+      } else {
+        closeColorFan();
+        el.sizePopover.classList.add('hidden');
+        el.drawToolbar.classList.add('hidden');
+      }
+    }
+
+    function renderSidebar() {
+      if (!el.sidebarToc || !el.sidebarBookmarks) return;
+      el.sidebarToc.innerHTML = state.toc.length
+        ? state.toc.map(item => `
+            <button data-goto="${item.page}" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 text-xs flex items-center justify-between gap-2 transition">
+              <span class="truncate">${escapeHtml(item.title)}</span>
+              <span class="opacity-55 tabular-nums shrink-0">${item.page}</span>
+            </button>
+          `).join('')
+        : '<p class="text-xs opacity-55 px-2">Sin índice disponible</p>';
+
+      const sortedBookmarks = [...state.bookmarks].sort((a, b) => a - b);
+      el.sidebarBookmarks.innerHTML = sortedBookmarks.length
+        ? sortedBookmarks.map(p => `
+            <button data-goto="${p}" class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-black/10 dark:hover:bg-white/10 text-xs flex items-center justify-between transition">
+              <span>Página ${p}</span>
+              <i data-lucide="bookmark" class="w-3.5 h-3.5 text-blue-600"></i>
+            </button>
+          `).join('')
+        : '<p class="text-xs opacity-55 px-2">Sin marcadores aún</p>';
+
+      el.sidebar.querySelectorAll('[data-goto]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.currentPage = parseInt(btn.dataset.goto, 10);
+          el.sidebar.classList.remove('sidebar-open');
+          el.sidebar.classList.add('sidebar-closed');
+          renderSpread();
+          scheduleSave();
+        });
+      });
+      if (window.lucide) lucide.createIcons();
+    }
+
+    let openMenuBookId = null;
+    let renamingBookId = null;
+
+    function openRenameModal(book) {
+      renamingBookId = book.id;
+      el.renameInput.value = book.title;
+      el.renameModal.classList.remove('hidden');
+      setTimeout(() => { el.renameInput.focus(); el.renameInput.select(); }, 30);
+    }
+
+    function closeRenameModal() {
+      renamingBookId = null;
+      el.renameModal.classList.add('hidden');
+    }
+
+    document.getElementById('btnCancelRename').addEventListener('click', closeRenameModal);
+    el.renameModal.addEventListener('click', (e) => {
+      if (e.target === el.renameModal) closeRenameModal();
+    });
+
+    document.getElementById('btnConfirmRename').addEventListener('click', async () => {
+      const val = el.renameInput.value.trim();
+      if (!renamingBookId || !val) return;
+      const book = state.library.find(b => b.id === renamingBookId);
+      if (book) {
+        book.title = val;
+        if (state.bookId === book.id) {
+          state.bookTitle = val;
+          el.bookTitle.textContent = val;
+        }
+        await idbPut('books', book);
+        renderLibrary();
+        showToast('Nombre actualizado');
+      }
+      closeRenameModal();
+    });
+
+    el.renameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') document.getElementById('btnConfirmRename').click();
+      if (e.key === 'Escape') closeRenameModal();
+    });
+
+    document.addEventListener('click', () => {
+      if (openMenuBookId) {
+        openMenuBookId = null;
+        renderLibrary();
+      }
+      el.themeDropdown.classList.add('hidden');
+      el.libraryThemeDropdown.classList.add('hidden');
+    });
+
+    async function renderLibrary() {
+      el.libraryGrid.innerHTML = '';
+      for (const book of state.library) {
+        if (!book.coverDataUrl && book.source === 'demo') {
+          book.coverDataUrl = await generateDemoCover();
+        }
+        const pct = Math.min(100, Math.round((book.currentPage / Math.max(1, book.totalPages)) * 100));
+        const card = document.createElement('div');
+        card.className = 'relative flex flex-col items-start text-left';
+
+        const coverBtn = document.createElement('button');
+        coverBtn.className = 'group w-full focus:outline-none text-left';
+        coverBtn.innerHTML = `
+          <div class="apple-book-cover transition-transform duration-200 group-hover:scale-[1.03] group-active:scale-[0.98]">
+            <img src="${book.coverDataUrl || 'https://placehold.co/320x480/18181b/ffffff?text=PDF'}" alt="${escapeHtml(book.title)}" class="w-full h-full object-cover" />
+          </div>
+        `;
+        coverBtn.addEventListener('click', () => openBookFromLibrary(book));
+
+        const footer = document.createElement('div');
+        footer.className = 'w-full flex items-center justify-between mt-2.5 text-xs text-neutral-400 relative';
+
+        const pctSpan = document.createElement('span');
+        pctSpan.className = 'book-meta-pct font-medium tabular-nums';
+        pctSpan.textContent = `${pct}%`;
+
+        const moreBtn = document.createElement('button');
+        moreBtn.className = 'book-more-btn p-1 -mr-1 rounded-full hover:bg-white/10 text-neutral-300 transition';
+        moreBtn.title = 'Opciones';
+        moreBtn.innerHTML = `<i data-lucide="more-horizontal" class="w-4 h-4"></i>`;
+        moreBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openMenuBookId = openMenuBookId === book.id ? null : book.id;
+          renderLibrary();
+        });
+
+        footer.appendChild(pctSpan);
+        footer.appendChild(moreBtn);
+
+        if (openMenuBookId === book.id) {
+          const menu = document.createElement('div');
+          menu.className = 'book-menu-popover liquid-glass-dark flex flex-col gap-0.5 text-xs';
+          menu.innerHTML = `
+            <button data-action="rename" class="w-full flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-white/15 text-white transition text-left">
+              <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+              <span>Renombrar</span>
+            </button>
+            <button data-action="delete" class="w-full flex items-center gap-2 px-3 py-2 rounded-lg hover:bg-red-500/25 text-red-400 transition text-left">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              <span>Eliminar PDF</span>
+            </button>
+          `;
+          menu.addEventListener('click', (e) => e.stopPropagation());
+          menu.querySelector('[data-action="rename"]').addEventListener('click', () => {
+            openMenuBookId = null;
+            renderLibrary();
+            openRenameModal(book);
+          });
+          menu.querySelector('[data-action="delete"]').addEventListener('click', async () => {
+            openMenuBookId = null;
+            state.library = state.library.filter(b => b.id !== book.id);
+            delete state.pdfBuffers[book.id];
+            await idbDelete('books', book.id);
+            await idbDelete('pdfs', book.id);
+            try { localStorage.removeItem(`foliostudio_v4_${book.id}`); } catch (_) {}
+            renderLibrary();
+            showToast('Libro eliminado');
+          });
+          footer.appendChild(menu);
+        }
+
+        card.appendChild(coverBtn);
+        card.appendChild(footer);
+        el.libraryGrid.appendChild(card);
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function performUndo() {
+      const action = state.undoStack.pop();
+      if (!action) return;
+      const list = state.strokesByPage[action.pageNum];
+      if (list) {
+        const idx = list.lastIndexOf(action.stroke);
+        if (idx >= 0) list.splice(idx, 1);
+      }
+      state.redoStack.push(action);
+      renderInkOnly();
+      scheduleSave();
+    }
+
+    function performRedo() {
+      const action = state.redoStack.pop();
+      if (!action) return;
+      if (!state.strokesByPage[action.pageNum]) state.strokesByPage[action.pageNum] = [];
+      state.strokesByPage[action.pageNum].push(action.stroke);
+      state.undoStack.push(action);
+      renderInkOnly();
+      scheduleSave();
+    }
+
+    // Event Listeners UI
+    el.btnImportPdf.addEventListener('click', () => el.pdfFileInput.click());
+    el.btnBackLibrary.addEventListener('click', openLibraryView);
+
+    el.pdfFileInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file || !window.pdfjsLib) return;
+      const buf = await file.arrayBuffer();
+      const title = file.name.replace(/\.pdf$/i, '');
+      const id = `pdf_${file.name}_${file.size}`;
+      await loadPdfBuffer(buf, title, id);
+      e.target.value = '';
+    });
+
+    el.btnThemeMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      el.themeDropdown.classList.toggle('hidden');
+    });
+    el.btnLibraryTheme.addEventListener('click', (e) => {
+      e.stopPropagation();
+      el.libraryThemeDropdown.classList.toggle('hidden');
+    });
+    document.querySelectorAll('[data-set-theme]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setTheme(btn.dataset.setTheme);
+        el.themeDropdown.classList.add('hidden');
+        el.libraryThemeDropdown.classList.add('hidden');
+      });
+    });
+
+    document.getElementById('btnUndo').addEventListener('click', (e) => { e.stopPropagation(); performUndo(); });
+    document.getElementById('btnRedo').addEventListener('click', (e) => { e.stopPropagation(); performRedo(); });
+
+    document.getElementById('btnSizeToggle').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (colorFan.open) closeColorFan();
+      el.sizePopover.classList.toggle('hidden');
+    });
+
+    document.querySelectorAll('[data-quick-size]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const val = parseInt(btn.dataset.quickSize, 10);
+        state.size = val;
+        document.getElementById('strokeSizeInput').value = val;
+        el.sizeLabel.textContent = val;
+        showToast(`Grosor: ${val}`);
+      });
+    });
+
+    document.getElementById('strokeSizeInput').addEventListener('input', (e) => {
+      const val = parseInt(e.target.value, 10);
+      state.size = val;
+      el.sizeLabel.textContent = val;
+    });
+
+    el.smoothInput.addEventListener('input', (e) => {
+      const val = parseInt(e.target.value, 10);
+      state.smooth = val;
+      el.smoothLabel.textContent = `${val}%`;
+    });
+
+    el.btnWheelColor.addEventListener('click', (e) => {
+      e.stopPropagation();
+      el.sizePopover.classList.add('hidden');
+      if (colorFan.open) closeColorFan();
+      else openColorFan();
+    });
+
+    el.colorFanCanvas.addEventListener('pointerdown', (e) => {
+      if (!colorFan.open) return;
+      const { cx, cy } = getWheelCenter();
+      colorFan.dragging = true;
+      colorFan.lastAngle = Math.atan2(e.clientY - cy, e.clientX - cx);
+      colorFan.movedDist = 0;
+      try { el.colorFanCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+
+    el.colorFanCanvas.addEventListener('pointermove', (e) => {
+      if (!colorFan.open || !colorFan.dragging) return;
+      const { cx, cy } = getWheelCenter();
+      const angle = Math.atan2(e.clientY - cy, e.clientX - cx);
+      let delta = angle - colorFan.lastAngle;
+      if (delta > Math.PI) delta -= Math.PI * 2;
+      if (delta < -Math.PI) delta += Math.PI * 2;
+      colorFan.rotation += delta;
+      colorFan.movedDist += Math.abs(delta);
+      colorFan.lastAngle = angle;
+      drawColorFan();
+    });
+
+    el.colorFanCanvas.addEventListener('pointerup', (e) => {
+      if (!colorFan.open) return;
+      colorFan.dragging = false;
+      try { el.colorFanCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (colorFan.movedDist < 0.04) {
+        const picked = pickColorFromFan(e.clientX, e.clientY);
+        if (picked) { applySelectedColor(picked.hex, picked.label); showToast(`Color ${picked.label}`); }
+        else closeColorFan();
+      }
+    });
+
+    el.colorFanCanvas.addEventListener('wheel', (e) => {
+      if (!colorFan.open) return;
+      e.preventDefault();
+      colorFan.rotation += e.deltaY * 0.0022;
+      drawColorFan();
+    }, { passive: false });
+
+    document.getElementById('btnOpenSidebar').addEventListener('click', () => {
+      renderSidebar();
+      el.sidebar.classList.remove('sidebar-closed');
+      el.sidebar.classList.add('sidebar-open');
+    });
+    document.getElementById('btnCloseSidebar').addEventListener('click', () => {
+      el.sidebar.classList.remove('sidebar-open');
+      el.sidebar.classList.add('sidebar-closed');
+    });
+
+    document.getElementById('btnToggleDraw').addEventListener('click', () => {
+      setInteractionMode(state.interactionMode === 'draw' ? 'read' : 'draw');
+    });
+    document.getElementById('btnDoneDraw').addEventListener('click', () => setInteractionMode('read'));
+
+    document.querySelectorAll('[data-tool]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.tool = btn.dataset.tool;
+        document.querySelectorAll('[data-tool]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        el.sizePopover.classList.add('hidden');
+        const names = {
+          calligraphy: 'Pluma caligráfica',
+          pen: 'Pluma fina',
+          highlighter: 'Marcatextos',
+          eraser: 'Borrador'
+        };
+        showToast(names[state.tool] || state.tool);
+      });
+    });
+
+    el.btnBookmark.addEventListener('click', () => {
+      const idx = state.bookmarks.indexOf(state.currentPage);
+      if (idx >= 0) { state.bookmarks.splice(idx, 1); showToast('Marcador eliminado'); }
+      else { state.bookmarks.push(state.currentPage); showToast(`Página ${state.currentPage} marcada`); }
+      updateBookmarkIcon();
+      scheduleSave();
+    });
+
+    document.getElementById('btnPrevPage').addEventListener('click', () => autoTurnPage('prev'));
+    document.getElementById('btnNextPage').addEventListener('click', () => autoTurnPage('next'));
+    el.pageSlider.addEventListener('input', (e) => {
+      state.currentPage = parseInt(e.target.value, 10);
+      renderSpread();
+      scheduleSave();
+    });
+
+    document.getElementById('btnClearBookInk').addEventListener('click', () => {
+      state.strokesByPage = {};
+      state.undoStack = [];
+      state.redoStack = [];
+      renderInkOnly();
+      scheduleSave();
+      showToast('Anotaciones limpiadas');
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      if (state.view === 'reader') {
+        if (e.key === 'ArrowRight') autoTurnPage('next');
+        if (e.key === 'ArrowLeft') autoTurnPage('prev');
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+          e.preventDefault();
+          if (e.shiftKey) performRedo();
+          else performUndo();
+        }
+      }
+      if (e.key === 'Escape' && colorFan.open) closeColorFan();
+    });
+
+    window.addEventListener('resize', () => {
+      state.spreadMode = window.innerWidth >= 900 && window.innerWidth > window.innerHeight;
+      if (state.view === 'reader') renderSpread();
+      if (colorFan.open) drawColorFan();
+    });
+
+    // Registrar Service Worker para soporte offline y PWA en GitHub Pages
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch((err) => {
+          console.warn('Service Worker no registrado:', err);
+        });
+      });
+    }
+
+    window.addEventListener('load', async () => {
+      if (window.lucide) lucide.createIcons();
+      renderRecentColors();
+
+      let savedTheme = 'auto';
+      try {
+        const t = localStorage.getItem(THEME_STORAGE_KEY);
+        if (t && ['auto', 'light', 'sepia', 'dark'].includes(t)) savedTheme = t;
+      } catch (_) {}
+      setTheme(savedTheme, false);
+
+      const savedBooks = await idbGetAll('books');
+      if (savedBooks && savedBooks.length > 0) {
+        const ids = new Set(savedBooks.map(b => b.id));
+        state.library = [
+          ...savedBooks,
+          ...state.library.filter(b => !ids.has(b.id))
+        ];
+      }
+
+      loadStateLocal();
+      await renderSpread();
+      await renderLibrary();
+    });
+  </script>
+</body>
+</html>
