@@ -864,6 +864,8 @@
         if (error || !Array.isArray(data)) throw error || new Error('Sin lista');
 
         let changed = false;
+        const remoteIds = new Set(data.map(r => r.id));
+
         for (const row of data) {
           const remoteTime = row.updated_at ? Date.parse(row.updated_at) : 0;
           const mapped = {
@@ -874,11 +876,13 @@
             currentPage: row.current_page || 1,
             aspect: row.aspect || 0.72,
             coverDataUrl: row.cover_data_url || null,
-            updatedAt: remoteTime
+            updatedAt: remoteTime,
+            syncedToCloud: true
           };
           const existingIdx = state.library.findIndex(b => b.id === mapped.id);
           if (existingIdx === -1) {
             state.library.unshift(mapped);
+            unmarkBookDeleted(mapped.id);
             await idbPut('books', mapped);
             changed = true;
           } else {
@@ -892,9 +896,26 @@
               };
               await idbPut('books', state.library[existingIdx]);
               changed = true;
+            } else {
+              localBook.syncedToCloud = true;
             }
           }
         }
+
+        // Si un libro ya estaba sincronizado en la nube y ya no existe en Supabase, eliminarlo también aquí
+        const toRemove = state.library.filter(b => b.syncedToCloud && !remoteIds.has(b.id));
+        if (toRemove.length > 0) {
+          for (const rem of toRemove) {
+            state.library = state.library.filter(b => b.id !== rem.id);
+            delete state.pdfBuffers[rem.id];
+            markBookDeleted(rem.id);
+            await idbDelete('books', rem.id);
+            await idbDelete('pdfs', rem.id);
+            try { localStorage.removeItem(`foliostudio_v4_${rem.id}`); } catch (_) {}
+          }
+          changed = true;
+        }
+
         if (changed && state.view === 'library') {
           await renderLibrary();
         }
@@ -949,6 +970,30 @@
     const IDB_NAME = 'FolioStudioDB';
     const IDB_VERSION = 1;
     const THEME_STORAGE_KEY = 'foliostudio_theme_pref';
+    const DELETED_STORAGE_KEY = 'foliostudio_deleted_ids';
+
+    function getDeletedIds() {
+      try {
+        const raw = localStorage.getItem(DELETED_STORAGE_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return new Set(Array.isArray(arr) ? arr : []);
+      } catch (_) {
+        return new Set();
+      }
+    }
+
+    function markBookDeleted(bookId) {
+      const ids = getDeletedIds();
+      ids.add(bookId);
+      try { localStorage.setItem(DELETED_STORAGE_KEY, JSON.stringify([...ids])); } catch (_) {}
+    }
+
+    function unmarkBookDeleted(bookId) {
+      const ids = getDeletedIds();
+      if (ids.delete(bookId)) {
+        try { localStorage.setItem(DELETED_STORAGE_KEY, JSON.stringify([...ids])); } catch (_) {}
+      }
+    }
     let idbPromise = null;
 
     function openDB() {
@@ -1610,8 +1655,15 @@
             entry ? cloudUpsertBook(entry) : Promise.resolve(true),
             cloudUpsertAnnotations(state.bookId, state.bookmarks, state.strokesByPage)
           ]);
-          if (bookOk && annOk) setSyncStatus('synced', 'Sincronizado');
-          else setSyncStatus('local', 'Solo local');
+          if (bookOk && annOk) {
+            if (entry) {
+              entry.syncedToCloud = true;
+              await idbPut('books', entry);
+            }
+            setSyncStatus('synced', 'Sincronizado');
+          } else {
+            setSyncStatus('local', 'Solo local');
+          }
         } else {
           setSyncStatus('saved', 'Guardado');
         }
@@ -1721,6 +1773,7 @@
     }
 
     function openLibraryView() {
+      resetStuckInteractions();
       state.view = 'library';
       setChromeVisible(false);
       el.libraryView.classList.remove('hidden');
@@ -1749,8 +1802,14 @@
         state.source = 'pdf';
         state.bookTitle = title;
         state.bookId = id;
+        let entry = state.library.find(b => b.id === id);
+        const cloudPage = entry && typeof entry.currentPage === 'number'
+          ? Math.max(1, Math.min(doc.numPages, entry.currentPage))
+          : 1;
+        const cloudTime = entry && entry.updatedAt ? entry.updatedAt : 0;
+
         state.totalPages = doc.numPages;
-        state.currentPage = 1;
+        state.currentPage = cloudPage;
         state.strokesByPage = {};
         state.bookmarks = [];
         state.undoStack = [];
@@ -1758,9 +1817,18 @@
         state.toc = toc;
         loadStateLocal();
 
-        let entry = state.library.find(b => b.id === id);
+        // Si el progreso sincronizado en la nube es más reciente que localStorage, usarlo
+        let localTime = 0;
+        try {
+          const raw = localStorage.getItem(storageKey());
+          if (raw) localTime = JSON.parse(raw).updatedAt || 0;
+        } catch (_) {}
+        if (cloudTime >= localTime && cloudPage >= 1) {
+          state.currentPage = cloudPage;
+        }
+        unmarkBookDeleted(id);
         if (!entry) {
-          entry = { id, title, source: 'pdf', totalPages: doc.numPages, currentPage: state.currentPage, aspect, coverDataUrl: cover };
+          entry = { id, title, source: 'pdf', totalPages: doc.numPages, currentPage: state.currentPage, aspect, coverDataUrl: cover, syncedToCloud: false };
           state.library.unshift(entry);
         } else {
           entry.coverDataUrl = cover;
@@ -1789,6 +1857,8 @@
             cloudUploadPdf(id, buffer)
           ]);
           if (bookOk && pdfOk) {
+            entry.syncedToCloud = true;
+            await idbPut('books', entry);
             setSyncStatus('synced', 'Sincronizado');
             showToast('PDF sincronizado en la nube');
           } else {
@@ -1825,14 +1895,26 @@
       state.pdfAspect = null;
       state.bookId = book.id;
       state.bookTitle = book.title;
+      const cloudPage = book && typeof book.currentPage === 'number'
+        ? Math.max(1, Math.min(DEMO_PAGES.length, book.currentPage))
+        : 1;
+      const cloudTime = book && book.updatedAt ? book.updatedAt : 0;
       state.totalPages = DEMO_PAGES.length;
       state.toc = DEMO_PAGES.map((p, i) => ({ title: p.chapter, page: i + 1 }));
-      state.currentPage = 1;
+      state.currentPage = cloudPage;
       state.strokesByPage = {};
       state.bookmarks = [];
       state.undoStack = [];
       state.redoStack = [];
       loadStateLocal();
+      let localTime = 0;
+      try {
+        const raw = localStorage.getItem(storageKey());
+        if (raw) localTime = JSON.parse(raw).updatedAt || 0;
+      } catch (_) {}
+      if (cloudTime >= localTime && cloudPage >= 1) {
+        state.currentPage = cloudPage;
+      }
       openReaderView();
       resetZoom();
       await renderSpread();
@@ -2089,15 +2171,36 @@
       pageH: 0,
       ox: 0,
       oy: 0,
+      mode: 'corner',
       grabCorner: { x: 0, y: 0 },
+      dragStart: { x: 0, y: 0 },
       pointer: { x: 0, y: 0 },
       currentSnap: null,
       backSnap: null,
       underSnap: null
     };
 
+    function releaseCanvas(c) {
+      if (!c) return;
+      try {
+        c.width = 0;
+        c.height = 0;
+      } catch (_) {}
+    }
+
+    function releaseCurlSnapshots() {
+      releaseCanvas(curl.currentSnap);
+      releaseCanvas(curl.backSnap);
+      releaseCanvas(curl.underSnap);
+      curl.currentSnap = null;
+      curl.backSnap = null;
+      curl.underSnap = null;
+    }
+
     async function bakePageCanvas(pageNum, width, height) {
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      // En iPad/táctil, 1.5x durante el giro reduce ~44% de RAM GPU sin perder fluidez
+      const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 1);
+      const dpr = Math.min(isTouch ? 1.5 : 2, window.devicePixelRatio || 1);
       const off = document.createElement('canvas');
       off.width = Math.max(1, Math.floor(width * dpr));
       off.height = Math.max(1, Math.floor(height * dpr));
@@ -2202,8 +2305,7 @@
       let px = curl.pointer.x;
       let py = curl.pointer.y;
 
-      // Anclaje doble al lomo central para que la hoja nunca se despegue
-      const liveRect = getLiveBookRect();
+      // Anclaje doble exacto al lomo central (mismo sistema de coordenadas que ox/oy)
       const spineX = curl.direction === 'next' ? ox : ox + w;
       const clampToAnchor = (ax, ay, radius) => {
         const vx = px - ax;
@@ -2214,8 +2316,8 @@
           py = ay + (vy / d) * radius;
         }
       };
-      clampToAnchor(spineX, liveRect.offsetY, Math.hypot(g.x - spineX, g.y - liveRect.offsetY));
-      clampToAnchor(spineX, liveRect.offsetY + liveRect.pageH, Math.hypot(g.x - spineX, g.y - (liveRect.offsetY + liveRect.pageH)));
+      clampToAnchor(spineX, oy, Math.hypot(g.x - spineX, g.y - oy));
+      clampToAnchor(spineX, oy + h, Math.hypot(g.x - spineX, g.y - (oy + h)));
 
       const dx = px - g.x;
       const dy = py - g.y;
@@ -2359,9 +2461,15 @@
         }
 
         const relY = (startY - oy) / pageH;
+        let mode = 'center';
         let cornerY = startY;
-        if (relY < 0.34) cornerY = oy;
-        else if (relY > 0.66) cornerY = oy + pageH;
+        if (relY < 0.34) {
+          mode = 'corner';
+          cornerY = oy;
+        } else if (relY > 0.66) {
+          mode = 'corner';
+          cornerY = oy + pageH;
+        }
 
         const cornerX = direction === 'next' ? ox + pageW : ox;
 
@@ -2372,12 +2480,15 @@
         ]);
 
         curl.direction = direction;
+        curl.mode = mode;
         curl.pageW = pageW;
         curl.pageH = pageH;
         curl.ox = ox;
         curl.oy = oy;
         curl.grabCorner = { x: cornerX, y: cornerY };
-        curl.pointer = { x: startX, y: startY };
+        curl.dragStart = { x: startX, y: startY };
+        curl.pointer = { x: cornerX, y: cornerY };
+        releaseCurlSnapshots();
         curl.currentSnap = curSnap;
         curl.backSnap = backSnap;
         curl.underSnap = underSnap;
@@ -2428,15 +2539,18 @@
               : Math.max(1, state.currentPage - inc);
             scheduleSave();
           }
-          // Renderiza el destino debajo antes de ocultar curlCanvas para evitar parpadeo
-          await renderSpread();
-          curl.animating = false;
-          el.curlCanvas.style.display = 'none';
-          el.spine.style.opacity = '1';
-          // Liberar memoria de snapshots en iPad Safari
-          curl.currentSnap = null;
-          curl.backSnap = null;
-          curl.underSnap = null;
+          // try/finally garantiza que curl.animating nunca quede bloqueado si Safari cancela un render
+          try {
+            await renderSpread();
+          } catch (err) {
+            console.warn('Error al finalizar giro de página:', err);
+          } finally {
+            curl.animating = false;
+            el.curlCanvas.style.display = 'none';
+            el.spine.style.opacity = '1';
+            releaseCurlSnapshots();
+            releaseCanvas(el.curlCanvas);
+          }
         }
       }
       requestAnimationFrame(step);
@@ -2525,7 +2639,16 @@
         }
       }
       if (stagePointer === activeP && activeP.curlStarted && curl.active) {
-        curl.pointer = { x: e.clientX, y: e.clientY };
+        const moveX = e.clientX - curl.dragStart.x;
+        const moveY = e.clientY - curl.dragStart.y;
+        const nextX = curl.direction === 'next'
+          ? Math.min(curl.grabCorner.x, curl.grabCorner.x + moveX)
+          : Math.max(curl.grabCorner.x, curl.grabCorner.x + moveX);
+        const yFactor = curl.mode === 'center' ? 0.25 : 1;
+        curl.pointer = {
+          x: nextX,
+          y: curl.grabCorner.y + moveY * yFactor
+        };
         drawDiagonalCurlFrame();
       }
     });
@@ -2547,7 +2670,7 @@
 
       if (p.curlStarted && curl.active) {
         const dist = Math.hypot(curl.grabCorner.x - curl.pointer.x, curl.grabCorner.y - curl.pointer.y);
-        finishCurl(dist > curl.pageW * 0.28);
+        finishCurl(dist > curl.pageW * 0.22);
         return;
       }
 
@@ -2561,6 +2684,27 @@
     el.stage.addEventListener('pointerup', endStagePointer);
     el.stage.addEventListener('pointercancel', endStagePointer);
     el.zoomResetPill.addEventListener('click', resetZoom);
+
+    // Limpieza de seguridad en iPad Safari si el gesto se interrumpe por bordes del sistema o cambio de app
+    function resetStuckInteractions() {
+      activeTouchPoints.clear();
+      pinchStart = null;
+      panStart = null;
+      stagePointer = null;
+      if (curl.active && !curl.animating) {
+        curl.active = false;
+        el.curlCanvas.style.display = 'none';
+        el.spine.style.opacity = '1';
+        releaseCurlSnapshots();
+        releaseCanvas(el.curlCanvas);
+      }
+      state.activePointer = null;
+      state.currentStroke = null;
+    }
+    window.addEventListener('blur', resetStuckInteractions);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) resetStuckInteractions();
+    });
 
     // =========================================================
     // ABANICO RADIAL GIRATORIO COPIC (CONCEPTS)
@@ -2970,10 +3114,11 @@
             openMenuBookId = null;
             state.library = state.library.filter(b => b.id !== book.id);
             delete state.pdfBuffers[book.id];
+            markBookDeleted(book.id);
             await idbDelete('books', book.id);
             await idbDelete('pdfs', book.id);
             try { localStorage.removeItem(`foliostudio_v4_${book.id}`); } catch (_) {}
-            cloudDeleteBook(book.id);
+            await cloudDeleteBook(book.id);
             renderLibrary();
             showToast('Libro eliminado');
           });
@@ -3217,13 +3362,16 @@
       } catch (_) {}
       setTheme(savedTheme, false);
 
+      const deletedIds = getDeletedIds();
       const savedBooks = await idbGetAll('books');
       if (savedBooks && savedBooks.length > 0) {
         const ids = new Set(savedBooks.map(b => b.id));
         state.library = [
-          ...savedBooks,
-          ...state.library.filter(b => !ids.has(b.id))
+          ...savedBooks.filter(b => !deletedIds.has(b.id)),
+          ...state.library.filter(b => !ids.has(b.id) && !deletedIds.has(b.id))
         ];
+      } else if (deletedIds.size > 0) {
+        state.library = state.library.filter(b => !deletedIds.has(b.id));
       }
 
       loadStateLocal();
