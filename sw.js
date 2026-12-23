@@ -1,4 +1,4 @@
-const CACHE_NAME = 'foliostudio-shell-v2';
+const CACHE_NAME = 'foliostudio-shell-v3';
 
 const APP_SHELL = [
   './',
@@ -10,7 +10,6 @@ const APP_SHELL = [
 ];
 
 const EXTERNAL_ASSETS = [
-  'https://cdn.tailwindcss.com',
   'https://unpkg.com/lucide@latest',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
