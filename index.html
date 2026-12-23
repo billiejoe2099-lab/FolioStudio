@@ -1487,7 +1487,8 @@
 
     function getVisiblePages() {
       if (!state.spreadMode) return [state.currentPage, null];
-      const left = state.currentPage % 2 === 0 ? Math.max(1, state.currentPage - 1) : state.currentPage;
+      if (state.currentPage <= 1) return [1, null];
+      const left = 2 + Math.floor((state.currentPage - 2) / 2) * 2;
       const right = left + 1 <= state.totalPages ? left + 1 : null;
       return [left, right];
     }
@@ -1589,9 +1590,13 @@
 
     function pageNumberForFlipRef(ref) {
       if (!state.spreadMode) return ref.kind === 'front' ? ref.sheet + 1 : null;
-      if (ref.kind === 'cover') return ref.face === 'inside' && ref.side === 'front' ? 1 : null;
-      if (ref.kind === 'front') return ref.sheet * 2 + 2;
-      if (ref.kind === 'back') return ref.sheet * 2 + 3;
+      if (ref.kind === 'cover') {
+        if (ref.side === 'front' && ref.face === 'outside') return 1;
+        if (ref.side === 'front' && ref.face === 'inside') return 2;
+        return null;
+      }
+      if (ref.kind === 'front') return ref.sheet * 2 + 3;
+      if (ref.kind === 'back') return ref.sheet * 2 + 4;
       return null;
     }
 
@@ -1600,7 +1605,7 @@
       if (flipPageCache.has(pageNum)) return flipPageCache.get(pageNum);
       const pending = (async () => {
         const { pageW, pageH } = getPageMetrics();
-        const dpr = Math.min(4, Math.min(2, window.devicePixelRatio || 1) * Math.max(1, state.zoom));
+        const dpr = Math.min(4, (window.devicePixelRatio || 1) * 1.5 * Math.max(1, state.zoom));
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.floor(pageW * dpr));
         canvas.height = Math.max(1, Math.floor(pageH * dpr));
@@ -1653,14 +1658,14 @@
       host.innerHTML = '';
       const spread = state.spreadMode;
       el.bookFrame.classList.add('flipbook-active');
-      const sheets = spread ? Math.max(1, Math.ceil(Math.max(0, state.totalPages - 1) / 2)) : Math.max(1, state.totalPages);
+      const sheets = spread ? Math.max(1, Math.ceil(Math.max(0, state.totalPages - 2) / 2)) : Math.max(1, state.totalPages);
       if (!host.dataset.turnGuard) {
         host.dataset.turnGuard = '1';
         host.addEventListener('pointerdown', event => {
           const rect = host.getBoundingClientRect();
           const onForwardPage = event.clientX >= rect.left + rect.width / 2;
           const atFirst = state.currentPage <= 1;
-          const atLast = state.currentPage + (state.spreadMode ? 1 : 0) >= state.totalPages;
+          const atLast = state.currentPage >= state.totalPages;
           if ((onForwardPage && atLast) || (!onForwardPage && atFirst)) {
             event.preventDefault();
             event.stopImmediatePropagation();
@@ -1672,7 +1677,7 @@
         layout: spread ? 'spread' : 'single',
         pageRatio: state.pdfAspect || 0.72,
         fit: 'contain',
-        covers: spread ? 'inside' : 'none',
+        covers: spread ? 'hard' : 'none',
         peek: false,
         grabBlock: false,
         shadow: 0.45,
@@ -1681,7 +1686,7 @@
         label: state.bookTitle
       });
       flipBook.on('turn', event => {
-        if (spread) state.currentPage = Math.max(1, Math.min(state.totalPages, (event.to + 1) * 2 + 1));
+        if (spread) state.currentPage = Math.max(1, Math.min(state.totalPages, (event.to + 1) * 2 + 2));
         else state.currentPage = Math.max(1, Math.min(state.totalPages, event.to + 1));
         el.pageSlider.value = state.currentPage;
         el.pageIndicator.textContent = `${state.currentPage} / ${state.totalPages}`;
@@ -1691,7 +1696,7 @@
         updateBookmarkIcon();
         scheduleSave();
       });
-      const position = spread ? Math.floor((state.currentPage - 1) / 2) - 1 : state.currentPage - 1;
+      const position = spread ? Math.floor((state.currentPage - 2) / 2) - 1 : state.currentPage - 1;
       flipBook.jumpTo(position);
     }
 
@@ -2356,7 +2361,7 @@
     function drawDiagonalCurlFrame() {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const dpr = Math.min(4, Math.min(2, window.devicePixelRatio || 1) * Math.max(1, state.zoom));
+      const dpr = Math.min(4, (window.devicePixelRatio || 1) * 1.5 * Math.max(1, state.zoom));
       const canvas = el.curlCanvas;
       const bw = Math.floor(vw * dpr);
       const bh = Math.floor(vh * dpr);
@@ -2749,7 +2754,7 @@
         return;
       }
       if (flipBook && state.view === 'reader' && state.interactionMode !== 'draw') {
-        if (direction === 'next' && state.currentPage + (state.spreadMode ? 1 : 0) >= state.totalPages) return;
+        if (direction === 'next' && state.currentPage >= state.totalPages) return;
         if (direction === 'prev' && state.currentPage <= 1) return;
         try { await (direction === 'next' ? flipBook.next() : flipBook.prev()); }
         catch (err) { console.warn('No se pudo pasar la página:', err); }
@@ -2982,7 +2987,7 @@
       if (!canvas) return;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const dpr = Math.min(4, Math.min(2, window.devicePixelRatio || 1) * Math.max(1, state.zoom));
+      const dpr = Math.min(4, (window.devicePixelRatio || 1) * 1.5 * Math.max(1, state.zoom));
       const bw = Math.floor(vw * dpr);
       const bh = Math.floor(vh * dpr);
       if (canvas.width !== bw || canvas.height !== bh) {
@@ -3165,6 +3170,7 @@
         if (flipBook) { flipBook.destroy(); flipBook = null; }
         el.bookFrame.classList.remove('flipbook-active');
         el.flipbookHost.style.display = 'none';
+        renderSpread();
         setChromeVisible(false);
         el.drawToolbar.classList.remove('hidden');
         renderRecentColors();
@@ -3598,6 +3604,8 @@
   </script>
 </body>
 </html>
+
+
 
 
 
