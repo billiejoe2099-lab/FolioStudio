@@ -1,4 +1,4 @@
-const CACHE_NAME = 'foliostudio-shell-v1';
+const CACHE_NAME = 'foliostudio-shell-v2';
 
 const APP_SHELL = [
   './',

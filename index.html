@@ -30,6 +30,9 @@
   <!-- PDF.js -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 
+  <!-- Supabase SDK -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
   <style>
     :root {
       --bg-app: #eceae4;
@@ -705,12 +708,236 @@
     // ALMACENAMIENTO PERSISTENTE (IndexedDB) + CONFIG NUBE
     // =========================================================
     const CLOUD_CONFIG = {
-      enabled: false, // Cambia a true cuando pegues tus claves de Supabase o Firebase
-      provider: 'supabase', // 'supabase' | 'firebase'
-      supabaseUrl: 'TU_SUPABASE_URL',
-      supabaseAnonKey: 'TU_SUPABASE_ANON_KEY',
+      enabled: true,
+      provider: 'supabase',
+      supabaseUrl: 'https://ilobopgxreozdjalsihc.supabase.co',
+      supabaseAnonKey: 'sb_publishable_khoulzYEVvLBS-71Mj3e5w_-_GyXFNk',
       bucket: 'pdfs'
     };
+
+    let supabaseClient = null;
+
+    function initSupabase() {
+      if (!CLOUD_CONFIG.enabled || CLOUD_CONFIG.provider !== 'supabase') return null;
+      if (supabaseClient) return supabaseClient;
+      if (window.supabase && typeof window.supabase.createClient === 'function') {
+        try {
+          supabaseClient = window.supabase.createClient(
+            CLOUD_CONFIG.supabaseUrl,
+            CLOUD_CONFIG.supabaseAnonKey
+          );
+        } catch (err) {
+          console.warn('No se pudo inicializar Supabase:', err);
+          supabaseClient = null;
+        }
+      }
+      return supabaseClient;
+    }
+
+    function safeStoragePath(bookId) {
+      return `${String(bookId).replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf`;
+    }
+
+    function setSyncStatus(status, label) {
+      if (!el.syncDot || !el.syncText) return;
+      if (status === 'saving') {
+        el.syncDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+        el.syncText.textContent = label || 'Guardando...';
+      } else if (status === 'synced') {
+        el.syncDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+        el.syncText.textContent = label || 'Sincronizado';
+      } else if (status === 'local') {
+        el.syncDot.className = 'w-1.5 h-1.5 rounded-full bg-sky-400';
+        el.syncText.textContent = label || 'Solo local';
+      } else {
+        el.syncDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+        el.syncText.textContent = label || 'Guardado';
+      }
+    }
+
+    async function cloudUploadPdf(bookId, buffer) {
+      const sb = initSupabase();
+      if (!sb || !buffer) return false;
+      try {
+        const blob = new Blob([buffer], { type: 'application/pdf' });
+        const { error } = await sb.storage
+          .from(CLOUD_CONFIG.bucket)
+          .upload(safeStoragePath(bookId), blob, {
+            contentType: 'application/pdf',
+            upsert: true
+          });
+        if (error) throw error;
+        return true;
+      } catch (err) {
+        console.warn('Supabase upload PDF error:', err);
+        return false;
+      }
+    }
+
+    async function cloudDownloadPdf(bookId) {
+      const sb = initSupabase();
+      if (!sb) return null;
+      try {
+        const { data, error } = await sb.storage
+          .from(CLOUD_CONFIG.bucket)
+          .download(safeStoragePath(bookId));
+        if (error || !data) throw error || new Error('Sin datos');
+        const buffer = await data.arrayBuffer();
+        await idbPut('pdfs', { id: bookId, buffer });
+        return buffer;
+      } catch (err) {
+        console.warn('Supabase download PDF error:', err);
+        return null;
+      }
+    }
+
+    async function cloudUpsertBook(book) {
+      const sb = initSupabase();
+      if (!sb || !book) return false;
+      try {
+        const payload = {
+          id: book.id,
+          title: book.title,
+          source: book.source || 'pdf',
+          total_pages: book.totalPages || 1,
+          current_page: book.currentPage || 1,
+          aspect: book.aspect || 0.72,
+          cover_data_url: book.coverDataUrl || null,
+          updated_at: new Date().toISOString()
+        };
+        const { error } = await sb.from('books').upsert(payload, { onConflict: 'id' });
+        if (error) throw error;
+        return true;
+      } catch (err) {
+        console.warn('Supabase upsert book error:', err);
+        return false;
+      }
+    }
+
+    async function cloudUpsertAnnotations(bookId, bookmarks, strokesByPage) {
+      const sb = initSupabase();
+      if (!sb || !bookId) return false;
+      try {
+        const payload = {
+          book_id: bookId,
+          bookmarks: bookmarks || [],
+          strokes_by_page: strokesByPage || {},
+          updated_at: new Date().toISOString()
+        };
+        const { error } = await sb.from('annotations').upsert(payload, { onConflict: 'book_id' });
+        if (error) throw error;
+        return true;
+      } catch (err) {
+        console.warn('Supabase upsert annotations error:', err);
+        return false;
+      }
+    }
+
+    async function cloudDeleteBook(bookId) {
+      const sb = initSupabase();
+      if (!sb || !bookId) return false;
+      try {
+        await sb.storage.from(CLOUD_CONFIG.bucket).remove([safeStoragePath(bookId)]);
+        await sb.from('books').delete().eq('id', bookId);
+        return true;
+      } catch (err) {
+        console.warn('Supabase delete book error:', err);
+        return false;
+      }
+    }
+
+    async function cloudFetchLibrary() {
+      const sb = initSupabase();
+      if (!sb) return;
+      try {
+        const { data, error } = await sb
+          .from('books')
+          .select('*')
+          .order('updated_at', { ascending: false });
+        if (error || !Array.isArray(data)) throw error || new Error('Sin lista');
+
+        let changed = false;
+        for (const row of data) {
+          const remoteTime = row.updated_at ? Date.parse(row.updated_at) : 0;
+          const mapped = {
+            id: row.id,
+            title: row.title,
+            source: row.source || 'pdf',
+            totalPages: row.total_pages || 1,
+            currentPage: row.current_page || 1,
+            aspect: row.aspect || 0.72,
+            coverDataUrl: row.cover_data_url || null,
+            updatedAt: remoteTime
+          };
+          const existingIdx = state.library.findIndex(b => b.id === mapped.id);
+          if (existingIdx === -1) {
+            state.library.unshift(mapped);
+            await idbPut('books', mapped);
+            changed = true;
+          } else {
+            const localBook = state.library[existingIdx];
+            const localTime = localBook.updatedAt || 0;
+            if (remoteTime >= localTime) {
+              state.library[existingIdx] = {
+                ...localBook,
+                ...mapped,
+                coverDataUrl: mapped.coverDataUrl || localBook.coverDataUrl
+              };
+              await idbPut('books', state.library[existingIdx]);
+              changed = true;
+            }
+          }
+        }
+        if (changed && state.view === 'library') {
+          await renderLibrary();
+        }
+      } catch (err) {
+        console.warn('Supabase fetch library error:', err);
+      }
+    }
+
+    async function cloudFetchAnnotations(bookId) {
+      const sb = initSupabase();
+      if (!sb || !bookId) return;
+      try {
+        const { data, error } = await sb
+          .from('annotations')
+          .select('*')
+          .eq('book_id', bookId)
+          .maybeSingle();
+        if (error || !data) return;
+
+        const remoteTime = data.updated_at ? Date.parse(data.updated_at) : 0;
+        let localTime = 0;
+        try {
+          const raw = localStorage.getItem(`foliostudio_v4_${bookId}`);
+          if (raw) localTime = JSON.parse(raw).updatedAt || 0;
+        } catch (_) {}
+
+        if (remoteTime >= localTime && state.bookId === bookId) {
+          if (Array.isArray(data.bookmarks)) state.bookmarks = data.bookmarks;
+          if (data.strokes_by_page && typeof data.strokes_by_page === 'object') {
+            state.strokesByPage = data.strokes_by_page;
+          }
+          try {
+            localStorage.setItem(`foliostudio_v4_${bookId}`, JSON.stringify({
+              currentPage: state.currentPage,
+              themePref: state.themePref,
+              bookmarks: state.bookmarks,
+              strokesByPage: state.strokesByPage,
+              updatedAt: remoteTime
+            }));
+          } catch (_) {}
+          if (state.view === 'reader') {
+            renderInkOnly();
+            updateBookmarkIcon();
+            renderSidebar();
+          }
+        }
+      } catch (err) {
+        console.warn('Supabase fetch annotations error:', err);
+      }
+    }
 
     const IDB_NAME = 'FolioStudioDB';
     const IDB_VERSION = 1;
@@ -1343,21 +1570,33 @@
 
     async function saveStateLocal() {
       try {
+        const now = Date.now();
         localStorage.setItem(storageKey(), JSON.stringify({
           currentPage: state.currentPage,
           themePref: state.themePref,
           bookmarks: state.bookmarks,
-          strokesByPage: state.strokesByPage
+          strokesByPage: state.strokesByPage,
+          updatedAt: now
         }));
         const entry = state.library.find(b => b.id === state.bookId);
         if (entry) {
           entry.currentPage = state.currentPage;
+          entry.updatedAt = now;
           await idbPut('books', entry);
         }
-        el.syncDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
-        el.syncText.textContent = 'Guardado';
+        if (CLOUD_CONFIG.enabled) {
+          const [bookOk, annOk] = await Promise.all([
+            entry ? cloudUpsertBook(entry) : Promise.resolve(true),
+            cloudUpsertAnnotations(state.bookId, state.bookmarks, state.strokesByPage)
+          ]);
+          if (bookOk && annOk) setSyncStatus('synced', 'Sincronizado');
+          else setSyncStatus('local', 'Solo local');
+        } else {
+          setSyncStatus('saved', 'Guardado');
+        }
       } catch (err) {
         console.warn('Error al guardar estado local:', err);
+        setSyncStatus('local', 'Solo local');
       }
     }
 
@@ -1380,8 +1619,7 @@
 
     function scheduleSave() {
       clearTimeout(state.saveTimer);
-      el.syncDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
-      el.syncText.textContent = 'Guardando...';
+      setSyncStatus('saving', 'Guardando...');
       state.saveTimer = setTimeout(() => {
         if (state.activePointer !== null) {
           scheduleSave();
@@ -1473,7 +1711,7 @@
       el.libraryView.classList.add('hidden');
     }
 
-    async function loadPdfBuffer(buffer, title, id) {
+    async function loadPdfBuffer(buffer, title, id, uploadToCloud = true) {
       try {
         showToast('Cargando PDF...');
         const copy = buffer.slice(0);
@@ -1510,6 +1748,7 @@
           entry.currentPage = state.currentPage;
         }
 
+        entry.updatedAt = Date.now();
         await idbPut('pdfs', { id, buffer });
         await idbPut('books', entry);
 
@@ -1521,6 +1760,21 @@
         await renderSpread();
         renderSidebar();
         showToast(`PDF guardado (${doc.numPages} págs.)`);
+
+        if (uploadToCloud && CLOUD_CONFIG.enabled) {
+          setSyncStatus('saving', 'Subiendo PDF...');
+          const [bookOk, pdfOk] = await Promise.all([
+            cloudUpsertBook(entry),
+            cloudUploadPdf(id, buffer)
+          ]);
+          if (bookOk && pdfOk) {
+            setSyncStatus('synced', 'Sincronizado');
+            showToast('PDF sincronizado en la nube');
+          } else {
+            setSyncStatus('local', 'Solo local');
+          }
+        }
+        cloudFetchAnnotations(id);
       } catch (err) {
         console.error(err);
         showToast('No se pudo abrir el PDF');
@@ -1534,11 +1788,15 @@
           const rec = await idbGet('pdfs', book.id);
           if (rec && rec.buffer) buf = rec.buffer;
         }
+        if (!buf && CLOUD_CONFIG.enabled) {
+          showToast('Descargando PDF desde la nube...');
+          buf = await cloudDownloadPdf(book.id);
+        }
         if (buf) {
-          await loadPdfBuffer(buf, book.title, book.id);
+          await loadPdfBuffer(buf, book.title, book.id, false);
           return;
         }
-        showToast('No se encontró el archivo PDF local');
+        showToast('No se encontró el archivo PDF');
         return;
       }
       state.source = 'demo';
@@ -1558,6 +1816,7 @@
       resetZoom();
       await renderSpread();
       renderSidebar();
+      cloudFetchAnnotations(book.id);
     }
 
     // =========================================================
@@ -2605,7 +2864,9 @@
           state.bookTitle = val;
           el.bookTitle.textContent = val;
         }
+        book.updatedAt = Date.now();
         await idbPut('books', book);
+        cloudUpsertBook(book);
         renderLibrary();
         showToast('Nombre actualizado');
       }
@@ -2691,6 +2952,7 @@
             await idbDelete('books', book.id);
             await idbDelete('pdfs', book.id);
             try { localStorage.removeItem(`foliostudio_v4_${book.id}`); } catch (_) {}
+            cloudDeleteBook(book.id);
             renderLibrary();
             showToast('Libro eliminado');
           });
@@ -2946,6 +3208,12 @@
       loadStateLocal();
       await renderSpread();
       await renderLibrary();
+
+      // Sincronizar biblioteca en segundo plano desde Supabase
+      if (CLOUD_CONFIG.enabled) {
+        initSupabase();
+        await cloudFetchLibrary();
+      }
     });
   </script>
 </body>
